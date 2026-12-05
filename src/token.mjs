@@ -133,7 +133,7 @@ export async function tokenHolders(tokenRaw, networkRaw) {
   const base = BLOCKSCOUT[network];
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 10000);
-  const res = await fetch(`${base}/api/v2/tokens/${address}/counters`, { signal: ctrl.signal, headers: { "user-agent": "plumbline-miner/0.1 (correctness verification; contact via github cipoklean/plumb)" } });
+  const res = await fetch(`${base}/api/v2/tokens/${address}/counters`, { signal: ctrl.signal, headers: { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) plumbline-miner" } });
   clearTimeout(t);
   if (!res.ok) {
     const err = new Error(`indexer returned HTTP ${res.status} for ${address} on ${network}`);
