@@ -5,9 +5,10 @@ protocol: generic
 name: Plumbline — verified chain truth
 description: >-
   Chain-verification intelligence read directly from ground truth: beacon-chain
-  state for validator status, balances and slashing history, and direct RPC reads
-  for gas prices. Every answer is an exact chain read with its source named —
-  never assumed, never scraped, never an HTML page.
+  state for validator status, balances and slashing history, direct RPC reads for
+  gas prices, exact totalSupply() contract reads keyed by chain, and indexer-labeled
+  holder counts. Every answer names its source and read time — never assumed, never
+  scraped, never an HTML page.
 base_url: https://hermes-node.tail007e79.ts.net:8443
 
 endpoints:
@@ -63,11 +64,6 @@ endpoints:
               ethereum, base, polygon, arbitrum, optimism. Common aliases (eth,
               matic, arb, op, mainnet) are accepted.
 
-errors:
-  message_path: error
-  status_path: status
-  success_values: ["ok"]
-
   - path: /token-supply
     external_path: /v1/token-supply
     method: GET
@@ -119,6 +115,11 @@ errors:
             description: >-
               The chain, lower case: ethereum, base, polygon, arbitrum or optimism.
               Defaults to ethereum.
+
+errors:
+  message_path: error
+  status_path: status
+  success_values: ["ok"]
 
 semantics:
   signal_mapping:
