@@ -18,8 +18,8 @@ const BEACONCHAIN_API = "https://beaconcha.in";
 const GWEI_PER_ETH = 1e9;
 
 export async function validatorPerformance(index, { network = "ethereum" } = {}) {
-  if (!/^\d+$/.test(String(index))) {
-    const err = new Error(`validator index must be a non-negative integer, got: ${index}`);
+  if (!/^\d+$/.test(String(index)) && !/^0x[0-9a-fA-F]{96}$/.test(String(index))) {
+    const err = new Error(`validator id must be an index or 0x pubkey, got: ${index}`);
     err.http = 400;
     throw err;
   }

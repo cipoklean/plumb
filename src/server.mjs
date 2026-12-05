@@ -13,8 +13,15 @@ const HOST = process.env.HOST || "0.0.0.0";
 
 const routes = {
   "/v1/validator-performance": async (q) => {
-    const index = q.get("index") ?? q.get("validator_index") ?? q.get("validator");
-    if (index == null) throw Object.assign(new Error("missing required parameter: index (the beacon-chain validator index, a non-negative integer)"), { http: 400 });
+    let index = q.get("index") ?? q.get("validator_index") ?? q.get("validator");
+    if (index == null) {
+      const rawq = q.get("query") ?? q.get("question") ?? "";
+      const pk = rawq.match(/0x[0-9a-fA-F]{96}/);
+      const ix = rawq.match(/\b(?:validator(?:\s+index)?\s*#?\s*|index\s*#?\s*)(\d{1,9})\b/i) || rawq.match(/\b(\d{1,7})\b/);
+      if (pk) index = pk[0];
+      else if (ix) index = ix[1];
+    }
+    if (index == null) throw Object.assign(new Error("missing required parameter: index (the beacon-chain validator index or 0x pubkey)"), { http: 400 });
     return validatorPerformance(index, { network: q.get("network") || "ethereum" });
   },
   "/v1/token-supply": async (q) => {
@@ -60,14 +67,14 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     const out = await handler(url.searchParams);
-    out.status = "ok";
+    out.signal_status = "ok";
     out.served_by = "plumb";
     out.latency_ms = Date.now() - started;
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(out));
   } catch (e) {
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ status: "error", error: e.message, path: url.pathname }));
+    res.end(JSON.stringify({ signal_status: "error", error: e.message, path: url.pathname }));
   }
 });
 

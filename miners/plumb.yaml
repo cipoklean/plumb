@@ -118,7 +118,7 @@ endpoints:
 
 errors:
   message_path: error
-  status_path: status
+  status_path: signal_status
   success_values: ["ok"]
 
 semantics:
