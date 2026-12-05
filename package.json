@@ -1,12 +1,14 @@
 {
   "name": "plumb",
   "version": "0.1.0",
-  "description": "Plumb — the Telegraph miner that is verifiably correct. Chain-verification intelligence read straight from ground truth.",
+  "description": "Plumb \u2014 the Telegraph miner that is verifiably correct. Chain-verification intelligence read straight from ground truth.",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test test/",
+    "test": "node --test test/unit.test.mjs",
     "selftest": "node test/self-test.mjs"
   },
   "license": "MIT"

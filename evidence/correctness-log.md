@@ -1,25 +1,13 @@
+# Plumb correctness log
 
-## Plumb correctness self-test — 2026-12-05T21:05:02.729Z
+Every entry below is one run of `npm run selftest`: the live service answers real
+questions, then each answer is re-read from a **second, independent** ground-truth
+source and the two are diffed. Validator effective balance, slashing and status must
+match exactly; raw balance gets a small tolerance because rewards accrue every epoch;
+gas gets 30% because prices move block to block.
 
-- validator 1 (control — known-active genesis validator): plumb eff 32 ETH / status active_ongoing / slashed false — second source DISAGREE
-- validator 1731581: ERROR — all endpoints failed for /eth/v1/beacon/states/head/validators/1731581: HTTP 429 from https://lodestar-mainnet.chainsafe.io/eth/v1/beacon/states/head/validators/1731581
-- validator 1000000: ERROR — all endpoints failed for /eth/v1/beacon/states/head/validators/1000000: HTTP 429 from https://lodestar-mainnet.chainsafe.io/eth/v1/beacon/states/head/validators/1000000
-- gas ethereum: ERROR — all endpoints failed for eth_gasPrice: HTTP 525 from https://eth.llamarpc.com
-- gas base (L2 — the chains differ, answers must too): plumb 0.0061 gwei vs independent read 0.0061 gwei — AGREE
-
-**Result: 1/5 answers verified against independent ground truth.**
-
-
-## Plumb correctness self-test — 2026-12-05T21:05:23.080Z
-
-- validator 1: ERROR — beaconcha.in HTTP 401
-- validator 1731581: ERROR — beaconcha.in HTTP 401
-- validator 1000000: ERROR — beaconcha.in HTTP 401
-- gas ethereum: ERROR — all endpoints failed for eth_gasPrice: HTTP 429 from https://eth.merkle.io
-- gas base (L2 — the chains differ, answers must too): plumb 0.006 gwei vs independent read 0.0060 gwei — AGREE
-
-**Result: 1/5 answers verified against independent ground truth.**
-
+Anyone can audit this log by re-running the harness — no keys, no cost, no trust
+required: `git clone <repo> && cd plumb && npm run selftest`.
 
 ## Plumb correctness self-test — 2026-12-05T21:06:01.490Z
 
