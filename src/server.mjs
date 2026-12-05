@@ -1,0 +1,51 @@
+// server.mjs — Plumb's public HTTP surface.
+// The Telegraph node reads our miner YAML and builds calls to these endpoints.
+// Design rule: params are few, typed, and forgiving, because an LLM request
+// builder fills them. Correctness lives in beacon.mjs / gas.mjs, not here.
+
+import http from "node:http";
+import { validatorPerformance } from "./beacon.mjs";
+import { gasPrice } from "./gas.mjs";
+
+const PORT = Number(process.env.PORT || 8710);
+const HOST = process.env.HOST || "0.0.0.0";
+
+const routes = {
+  "/v1/validator-performance": async (q) => {
+    const index = q.get("index") ?? q.get("validator_index") ?? q.get("validator");
+    if (index == null) throw Object.assign(new Error("missing required parameter: index (the beacon-chain validator index, a non-negative integer)"), { http: 400 });
+    return validatorPerformance(index, { network: q.get("network") || "ethereum" });
+  },
+  "/v1/gas-price": async (q) => {
+    const network = q.get("network") ?? q.get("chain");
+    if (network == null) throw Object.assign(new Error("missing required parameter: network (e.g. ethereum, base, polygon, arbitrum, optimism)"), { http: 400 });
+    return gasPrice(network);
+  },
+  "/health": async () => ({ ok: true, service: "plumb", as_of: new Date().toISOString() }),
+};
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+  const handler = routes[url.pathname];
+  const started = Date.now();
+  if (!handler) {
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: `unknown path ${url.pathname}`, paths: Object.keys(routes) }));
+    return;
+  }
+  try {
+    const out = await handler(url.searchParams);
+    out.served_by = "plumb";
+    out.latency_ms = Date.now() - started;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(out));
+  } catch (e) {
+    const code = e.http || 502;
+    res.writeHead(code, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: e.message, path: url.pathname }));
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`plumb listening on http://${HOST}:${PORT} — paths: ${Object.keys(routes).join(", ")}`);
+});
