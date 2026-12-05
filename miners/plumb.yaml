@@ -68,6 +68,58 @@ errors:
   status_path: status
   success_values: ["ok"]
 
+  - path: /token-supply
+    external_path: /v1/token-supply
+    method: GET
+    description: >-
+      The exact total supply of an ERC-20 token on a named chain, read directly from
+      the token contract's totalSupply() with its real decimals. Correctly resolves
+      the same symbol to DIFFERENT contracts per chain — USDT on ethereum and USDT on
+      polygon are different contracts with different supplies, and this endpoint never
+      confuses them. Use for any question about a token's total or circulating supply.
+    intents: [TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL]
+    params:
+      query:
+        required:
+          - name: token
+            type: string
+            intents: ["*"]
+            description: >-
+              The token: a ticker symbol like USDT, USDC, DAI, WETH, WBTC, LINK, UNI,
+              SHIB or PEPE, or the 0x contract address directly for any other token.
+        optional:
+          - name: network
+            type: string
+            intents: ["*"]
+            description: >-
+              The chain, lower case: ethereum, base, polygon, arbitrum or optimism.
+              Defaults to ethereum.
+
+  - path: /token-holders
+    external_path: /v1/token-holders
+    method: GET
+    description: >-
+      The holder count of an ERC-20 token on a named chain. Holder counts are index
+      data, not a chain opcode, so this reads the Blockscout indexer and names it as
+      the source in every answer. Correctly keyed by chain-specific contract address.
+    intents: [TOKEN_HOLDER_COUNT_GENERAL]
+    params:
+      query:
+        required:
+          - name: token
+            type: string
+            intents: ["*"]
+            description: >-
+              The token: a ticker symbol like USDT, USDC, DAI, WETH, WBTC, LINK, UNI,
+              SHIB or PEPE, or the 0x contract address directly for any other token.
+        optional:
+          - name: network
+            type: string
+            intents: ["*"]
+            description: >-
+              The chain, lower case: ethereum, base, polygon, arbitrum or optimism.
+              Defaults to ethereum.
+
 semantics:
   signal_mapping:
     label_field: summary
@@ -76,3 +128,5 @@ semantics:
   supported_intents:
     - VALIDATOR_PERFORMANCE_VERIFY_GENERAL
     - GAS_PRICE_GENERAL
+    - TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL
+    - TOKEN_HOLDER_COUNT_GENERAL

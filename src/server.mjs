@@ -6,6 +6,7 @@
 import http from "node:http";
 import { validatorPerformance } from "./beacon.mjs";
 import { gasPrice } from "./gas.mjs";
+import { tokenSupply, tokenHolders } from "./token.mjs";
 
 const PORT = Number(process.env.PORT || 8710);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -15,6 +16,18 @@ const routes = {
     const index = q.get("index") ?? q.get("validator_index") ?? q.get("validator");
     if (index == null) throw Object.assign(new Error("missing required parameter: index (the beacon-chain validator index, a non-negative integer)"), { http: 400 });
     return validatorPerformance(index, { network: q.get("network") || "ethereum" });
+  },
+  "/v1/token-supply": async (q) => {
+    const token = q.get("token") ?? q.get("symbol") ?? q.get("contract") ?? q.get("address");
+    const network = q.get("network") ?? q.get("chain") ?? "ethereum";
+    if (token == null) throw Object.assign(new Error("missing required parameter: token (a symbol like USDT, or the 0x contract address)"), { http: 400 });
+    return tokenSupply(token, network);
+  },
+  "/v1/token-holders": async (q) => {
+    const token = q.get("token") ?? q.get("symbol") ?? q.get("contract") ?? q.get("address");
+    const network = q.get("network") ?? q.get("chain") ?? "ethereum";
+    if (token == null) throw Object.assign(new Error("missing required parameter: token (a symbol like USDT, or the 0x contract address)"), { http: 400 });
+    return tokenHolders(token, network);
   },
   "/v1/gas-price": async (q) => {
     const network = q.get("network") ?? q.get("chain");
