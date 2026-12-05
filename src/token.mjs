@@ -113,13 +113,13 @@ export async function tokenSupply(tokenRaw, networkRaw) {
     token: symbol || null,
     contract_address: address,
     network,
-    total_supply_raw: raw.toString(),
-    decimals: dec,
     total_supply: human,
+    answer: human,
+    decimals: dec,
     ground_truth_source: `direct totalSupply() read on ${network}`,
     as_of: new Date().toISOString(),
     confidence: 1.0,
-    summary: `Total supply of ${label} on ${network}: ${human.toLocaleString("en-US", { maximumFractionDigits: 2 })} (exact totalSupply() read from contract ${address}, ${dec} decimals, at ${new Date().toISOString()} UTC).`,
+    summary: `The total supply of ${label} on ${network} is ${human.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${symbol || "tokens"}. (Exact totalSupply() contract read at ${new Date().toISOString()} UTC.)`,
   };
 }
 
@@ -147,9 +147,10 @@ export async function tokenHolders(tokenRaw, networkRaw) {
     contract_address: address,
     network,
     holder_count: holders,
+    answer: holders,
     ground_truth_source: `Blockscout indexer (${base}) — holder counts are index data, not a chain opcode; the source is named so you can verify it`,
     as_of: new Date().toISOString(),
     confidence: 0.95,
-    summary: `${label} on ${network} has ${holders.toLocaleString("en-US")} holders (Blockscout indexer count for contract ${address}, read at ${new Date().toISOString()} UTC).`,
+    summary: `${label} on ${network} has ${holders.toLocaleString("en-US")} holders. (Blockscout indexer count, read at ${new Date().toISOString()} UTC.)`,
   };
 }
