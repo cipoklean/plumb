@@ -1,8 +1,8 @@
 version: "1"
 kind: miner
-slug: plumb
+slug: plumbline
 protocol: generic
-name: Plumb — verified chain truth
+name: Plumbline — verified chain truth
 description: >-
   Chain-verification intelligence read directly from ground truth: beacon-chain
   state for validator status, balances and slashing history, and direct RPC reads
@@ -62,6 +62,11 @@ endpoints:
               The blockchain network the question asks about, lower case. One of:
               ethereum, base, polygon, arbitrum, optimism. Common aliases (eth,
               matic, arb, op, mainnet) are accepted.
+
+errors:
+  message_path: error
+  status_path: status
+  success_values: ["ok"]
 
 semantics:
   signal_mapping:

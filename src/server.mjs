@@ -35,14 +35,14 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     const out = await handler(url.searchParams);
+    out.status = "ok";
     out.served_by = "plumb";
     out.latency_ms = Date.now() - started;
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(out));
   } catch (e) {
-    const code = e.http || 502;
-    res.writeHead(code, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: e.message, path: url.pathname }));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ status: "error", error: e.message, path: url.pathname }));
   }
 });
 
