@@ -16,6 +16,8 @@ const RPCS = {
   polygon: ["https://polygon-bor-rpc.publicnode.com"],
   arbitrum: ["https://arbitrum-one-rpc.publicnode.com"],
   optimism: ["https://optimism-rpc.publicnode.com"],
+  bsc: ["https://bsc-rpc.publicnode.com"],
+  avalanche: ["avalanche-c-chain-rpc.publicnode.com".replace(/^/,"https://")],
 };
 const BLOCKSCOUT = {
   ethereum: "https://eth.blockscout.com",
@@ -23,6 +25,8 @@ const BLOCKSCOUT = {
   polygon: "https://polygon.blockscout.com",
   arbitrum: "https://arbitrum.blockscout.com",
   optimism: "https://optimism.blockscout.com",
+  bsc: "https://bsc.blockscout.com",
+  avalanche: "https://avalanche.blockscout.com",
 };
 // Canonical well-known tokens per chain. The multi-chain table IS the fix for #253:
 // the same symbol is a different contract on every chain, and confusing them is
@@ -119,7 +123,7 @@ export async function tokenSupply(tokenRaw, networkRaw) {
     ground_truth_source: `direct totalSupply() read on ${network}`,
     as_of: new Date().toISOString(),
     confidence: 1.0,
-    summary: `The total supply of ${label} on ${network} is ${human.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${symbol || "tokens"}. (Exact totalSupply() contract read at ${new Date().toISOString()} UTC.)`,
+    summary: `The total supply of ${label} on ${network} is ${String(Math.round(human * 100) / 100)} ${symbol || "tokens"}. (Exact totalSupply() contract read at ${new Date().toISOString()} UTC.)`,
   };
 }
 
@@ -151,6 +155,6 @@ export async function tokenHolders(tokenRaw, networkRaw) {
     ground_truth_source: `Blockscout indexer (${base}) — holder counts are index data, not a chain opcode; the source is named so you can verify it`,
     as_of: new Date().toISOString(),
     confidence: 0.95,
-    summary: `${label} on ${network} has ${holders.toLocaleString("en-US")} holders. (Blockscout indexer count, read at ${new Date().toISOString()} UTC.)`,
+    summary: `${label} on ${network} has ${String(holders)} holders. (Blockscout indexer count, read at ${new Date().toISOString()} UTC.)`,
   };
 }

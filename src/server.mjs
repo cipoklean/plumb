@@ -18,14 +18,26 @@ const routes = {
     return validatorPerformance(index, { network: q.get("network") || "ethereum" });
   },
   "/v1/token-supply": async (q) => {
-    const token = q.get("token") ?? q.get("symbol") ?? q.get("contract") ?? q.get("address");
+    let token = q.get("token") ?? q.get("symbol") ?? q.get("contract") ?? q.get("address");
     const network = q.get("network") ?? q.get("chain") ?? "ethereum";
+    const rawq = q.get("query") ?? q.get("question") ?? "";
+    if (token == null && rawq) {
+      const m = rawq.match(/0x[0-9a-fA-F]{40}/);
+      if (m) token = m[0];
+      else { const s2 = rawq.match(/\b(USDT|USDC|DAI|WETH|WBTC|LINK|UNI|SHIB|PEPE)\b/i); if (s2) token = s2[1]; }
+    }
     if (token == null) throw Object.assign(new Error("missing required parameter: token (a symbol like USDT, or the 0x contract address)"), { http: 400 });
     return tokenSupply(token, network);
   },
   "/v1/token-holders": async (q) => {
-    const token = q.get("token") ?? q.get("symbol") ?? q.get("contract") ?? q.get("address");
+    let token = q.get("token") ?? q.get("symbol") ?? q.get("contract") ?? q.get("address");
     const network = q.get("network") ?? q.get("chain") ?? "ethereum";
+    const rawq = q.get("query") ?? q.get("question") ?? "";
+    if (token == null && rawq) {
+      const m = rawq.match(/0x[0-9a-fA-F]{40}/);
+      if (m) token = m[0];
+      else { const s2 = rawq.match(/\b(USDT|USDC|DAI|WETH|WBTC|LINK|UNI|SHIB|PEPE)\b/i); if (s2) token = s2[1]; }
+    }
     if (token == null) throw Object.assign(new Error("missing required parameter: token (a symbol like USDT, or the 0x contract address)"), { http: 400 });
     return tokenHolders(token, network);
   },
