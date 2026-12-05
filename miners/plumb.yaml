@@ -51,7 +51,7 @@ endpoints:
       The current transaction fee level on a named blockchain network, read live by
       direct RPC eth_gasPrice plus EIP-1559 base fee and median priority fee.
       Returns gwei values with a UTC timestamp. Use for any question about current
-      gas prices or transaction costs on ethereum, base, polygon, arbitrum or optimism.
+      gas prices or transaction costs on ethereum, base, polygon, arbitrum, optimism, bsc or avalanche.
     intents: [GAS_PRICE_GENERAL]
     params:
       query:
@@ -61,8 +61,8 @@ endpoints:
             intents: ["*"]
             description: >-
               The blockchain network the question asks about, lower case. One of:
-              ethereum, base, polygon, arbitrum, optimism. Common aliases (eth,
-              matic, arb, op, mainnet) are accepted.
+              ethereum, base, polygon, arbitrum, optimism, bsc, avalanche. Common aliases (eth,
+              matic, arb, op, bnb, avax, mainnet) are accepted.
 
   - path: /token-supply
     external_path: /v1/token-supply

@@ -10,10 +10,12 @@ const CHAINS = {
   polygon: ["https://polygon-bor-rpc.publicnode.com"],
   arbitrum: ["https://arbitrum-one-rpc.publicnode.com"],
   optimism: ["https://optimism-rpc.publicnode.com"],
+  bsc: ["https://bsc-rpc.publicnode.com"],
+  avalanche: ["https://avalanche-c-chain-rpc.publicnode.com"],
 };
 const ALIASES = {
   eth: "ethereum", mainnet: "ethereum", "ethereum mainnet": "ethereum",
-  matic: "polygon", arb: "arbitrum", "arbitrum one": "arbitrum", op: "optimism",
+  matic: "polygon", arb: "arbitrum", "arbitrum one": "arbitrum", op: "optimism", bnb: "bsc", binance: "bsc", avax: "avalanche",
 };
 
 const WEI_PER_GWEI = 1e9;
@@ -38,7 +40,7 @@ export async function gasPrice(networkRaw) {
   const out = {
     network: key,
     gas_price_gwei: round4(gasGwei),
-    gas_price_wei: gasWei.toString(),
+    answer_gwei: round4(gasGwei),
     as_of: new Date().toISOString(),
     ground_truth_source: gasRes.endpoint,
     confidence: 1.0,
@@ -57,13 +59,12 @@ export async function gasPrice(networkRaw) {
       suggested_max_fee_gwei:
         latestBase != null && medianPriority != null ? round4(latestBase * 2 + medianPriority) : null,
     };
-    out.summary =
-      `Current gas price on ${key}: ${out.gas_price_gwei} gwei` +
-      (latestBase != null
-        ? ` (base fee ${round4(latestBase)} gwei, median priority fee ${round4(medianPriority)} gwei, read at ${out.as_of} UTC).`
-        : ` (read at ${out.as_of} UTC).`);
+    out.summary = `The current gas price on ${key} is ${out.gas_price_gwei} gwei.`;
+    if (latestBase != null) {
+      out.summary += ` (Breakdown: base fee ${round4(latestBase)} gwei plus median priority fee ${round4(medianPriority)} gwei; read ${out.as_of} UTC.)`;
+    }
   } else {
-    out.summary = `Current gas price on ${key}: ${out.gas_price_gwei} gwei (read at ${out.as_of} UTC).`;
+    out.summary = `The current gas price on ${key} is ${out.gas_price_gwei} gwei (read ${out.as_of} UTC).`;
   }
   return out;
 }
