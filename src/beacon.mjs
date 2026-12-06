@@ -50,13 +50,46 @@ export async function validatorPerformance(rawId, { chain = "ethereum" } = {}) {
   const effectiveEth = round6(effectiveGwei / GWEI_PER_ETH);
   const headSlot = headRes?.json?.data?.header?.message?.slot ? Number(headRes.json.data.header.message.slot) : null;
   const headEpoch = headSlot != null ? Math.floor(headSlot / 32) : null;
+  const wc = v.withdrawal_credentials || null;
   const validatorType =
-    typeof v.withdrawal_credentials === "string" && v.withdrawal_credentials.startsWith("0x02")
+    typeof wc === "string" && wc.startsWith("0x02")
       ? "consolidated_or_compounding"
       : "regular";
+  const execAddr =
+    typeof wc === "string" && (wc.startsWith("0x01") || wc.startsWith("0x02")) && wc.length === 66
+      ? "0x" + wc.slice(26)
+      : null;
+  const actEpoch = epochOrNull(v.activation_epoch);
+  const exitEpoch = epochOrNull(v.exit_epoch);
+  const withEpoch = epochOrNull(v.withdrawable_epoch);
   const asOf = new Date().toISOString();
 
-  const out = {
+  const answer = `Validator ${d.index} on Ethereum mainnet: status ${d.status}, ${v.slashed ? "SLASHED" : "not slashed"}, effective balance ${effectiveGwei} gwei (${effectiveEth} ETH), total balance ${balanceGwei} gwei (${balanceEth} ETH).`;
+
+  const parts = [
+    answer,
+    `Activation epoch: ${actEpoch ?? "pending"}; exit epoch: ${exitEpoch ?? "none (not exited)"}; withdrawable epoch: ${withEpoch ?? "none"}.`,
+  ];
+  if (validatorType !== "regular") {
+    parts.push(
+      `Withdrawal credentials are type 0x02 (compounding/consolidated validator, max effective balance up to 2048 ETH` +
+        (execAddr ? `, execution address ${execAddr}` : "") +
+        ")."
+    );
+  } else if (execAddr) {
+    parts.push(`Withdrawal credentials are type 0x01 (standard 32 ETH effective balance cap, execution address ${execAddr}).`);
+  }
+  parts.push(
+    headSlot != null
+      ? `Read directly from beacon state at slot ${headSlot} (epoch ${headEpoch}) via ${url} at ${asOf}.`
+      : `Read directly from beacon state via ${url} at ${asOf}.`
+  );
+  const reason = parts.join(" ");
+
+  return {
+    answer,
+    reason,
+    summary: reason,
     validator_index: Number(d.index),
     validator_pubkey: v.pubkey || null,
     chain: "ethereum",
@@ -68,35 +101,20 @@ export async function validatorPerformance(rawId, { chain = "ethereum" } = {}) {
     effective_balance_eth: effectiveEth,
     balance_gwei: balanceGwei,
     balance_eth: balanceEth,
-    activation_epoch: epochOrNull(v.activation_epoch),
-    exit_epoch: epochOrNull(v.exit_epoch),
-    withdrawable_epoch: epochOrNull(v.withdrawable_epoch),
-    withdrawal_credentials: v.withdrawal_credentials || null,
+    activation_epoch: actEpoch,
+    exit_epoch: exitEpoch,
+    withdrawable_epoch: withEpoch,
+    withdrawal_credentials: wc,
+    withdrawal_address: execAddr,
     validator_type: validatorType,
     head_slot: headSlot,
     head_epoch: headEpoch,
     ground_truth_source: url,
     evidence_sha256: evidenceHash(json),
+    verdict: d.status,
     as_of: asOf,
     confidence: 1.0,
   };
-
-  const parts = [
-    `Validator ${out.validator_index} on ethereum mainnet is ${out.status}`,
-    `effective balance ${effectiveGwei} gwei (${effectiveEth} ETH)`,
-    `total balance ${balanceGwei} gwei (${balanceEth} ETH)`,
-    out.slashed ? "it HAS been slashed" : "it has never been slashed",
-  ];
-  if (validatorType !== "regular") {
-    parts.push("compounding/consolidated 0x02 withdrawal credentials (effective balance can exceed 32 ETH up to 2048 ETH)");
-  }
-  if (headSlot != null) {
-    parts.push(`read at beacon slot ${headSlot} (epoch ${headEpoch}) from ${endpoint} at ${asOf}`);
-  } else {
-    parts.push(`read directly from ${endpoint} at ${asOf}`);
-  }
-  out.summary = parts.join("; ") + ".";
-  return out;
 }
 
 export function epochOrNull(x) {

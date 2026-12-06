@@ -130,9 +130,9 @@ errors:
 
 semantics:
   signal_mapping:
-    label_field: summary
+    label_field: answer
     confidence_field: confidence
-    reason_field: summary
+    reason_field: reason
   supported_intents:
     - VALIDATOR_PERFORMANCE_VERIFY_GENERAL
     - GAS_PRICE_GENERAL

@@ -397,20 +397,29 @@ export async function tokenSupply(tokenRaw, chainRaw) {
   const { address, symbol: resolvedSym, chain } = await resolveToken(tokenRaw, chainRaw);
   const endpoints = RPCS[chain];
 
-  const [supRes, decRes, symRes] = await Promise.all([
+  const [supRes, decRes, symRes, blkRes] = await Promise.all([
     erc20Call(endpoints, address, "0x18160ddd"),                      // totalSupply()
     erc20Call(endpoints, address, "0x313ce567").catch(() => null),    // decimals()
     resolvedSym ? Promise.resolve(null) : erc20Call(endpoints, address, "0x95d89b41").catch(() => null), // symbol()
+    rpcCall(endpoints, "eth_blockNumber", [], { timeoutMs: 4000 }).catch(() => null),
   ]);
 
   const raw = BigInt(supRes.result);
   const dec = decRes?.result && decRes.result !== "0x" ? Number(BigInt(decRes.result)) : 18;
   const symbol = resolvedSym || decodeAbiString(symRes?.result) || null;
   const { num: totalSupplyVal, str: supplyStr } = scaleTokenUnits(raw, dec, 6);
+  const blockNumber = blkRes?.result ? Number(BigInt(blkRes.result)) : null;
   const asOf = new Date().toISOString();
   const label = symbol ? `${symbol} (${address})` : `token ${address}`;
+  const blkNote = blockNumber != null ? ` at block ${blockNumber}` : "";
+
+  const answer = `Total supply of ${label} on ${chain}: ${supplyStr} ${symbol || "tokens"}${blkNote}.`;
+  const reason = `${answer} Read directly via on-chain eth_call totalSupply() on ${chain} (${dec} decimals, exact BigInt scaling, contract ${address}) from ${supRes.endpoint} at ${asOf}. This is the chain-specific on-chain total supply on ${chain} only, not aggregated across other chains.`;
 
   return {
+    answer,
+    reason,
+    summary: reason,
     token: address,
     token_symbol: symbol,
     contract_address: address,
@@ -418,11 +427,12 @@ export async function tokenSupply(tokenRaw, chainRaw) {
     network: chain,
     total_supply: totalSupplyVal,
     decimals: dec,
+    block_number: blockNumber,
     ground_truth_source: `direct eth_call totalSupply() on ${chain} via ${supRes.endpoint}`,
-    evidence_sha256: evidenceHash({ chain, address, totalSupplyHex: supRes.result, decimals: dec }),
+    evidence_sha256: evidenceHash({ chain, address, blockNumber, totalSupplyHex: supRes.result, decimals: dec }),
+    verdict: "verified",
     as_of: asOf,
     confidence: 1.0,
-    summary: `The total supply of ${label} on ${chain} is ${supplyStr} ${symbol || "tokens"} (exact on-chain totalSupply() read with ${dec} decimals via ${supRes.endpoint} at ${asOf}).`,
   };
 }
 
@@ -551,8 +561,13 @@ export async function tokenHolders(tokenRaw, chainRaw) {
   const tokenSymbol = hit.symbol || resolvedSym || null;
   const tokenName = hit.name || resolvedName || null;
   const label = tokenSymbol ? `${tokenSymbol} (${address})` : `token ${address}`;
+  const answer = `${label} on ${chain} has ${hit.holders_count} distinct holder addresses (${hit.source}, as of ${hit.as_of}).`;
+  const reason = `${answer} Distinct holder counts are observed from transfer-index state rather than a single EVM opcode, so independent indexers may vary slightly at dust-balance edges.`;
 
   return {
+    answer,
+    reason,
+    summary: reason,
     token: address,
     chain,
     network: chain,
@@ -560,10 +575,11 @@ export async function tokenHolders(tokenRaw, chainRaw) {
     token_symbol: tokenSymbol,
     token_name: tokenName,
     contract_address: address,
+    source: hit.source,
     ground_truth_source: hit.source,
     evidence_sha256: evidenceHash(hit.raw),
+    verdict: "verified",
     as_of: hit.as_of,
     confidence: 0.95,
-    summary: `${label} on ${chain} has ${hit.holders_count} distinct holder addresses (${hit.source}, as of ${hit.as_of}).`,
   };
 }
