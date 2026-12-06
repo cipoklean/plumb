@@ -191,6 +191,14 @@ export function normalizeChain(raw) {
   return k;
 }
 
+const UNSUPPORTED_CHAINS = new Set([
+  "solana", "sol", "bitcoin", "btc", "sui", "aptos", "tron", "trx", "ton",
+  "cosmos", "atom", "near", "cardano", "ada", "xrp", "ripple", "dogecoin",
+  "litecoin", "polkadot", "stellar", "algorand", "hedera", "icp", "starknet",
+  "fantom", "ftm", "cronos", "zksync", "linea", "scroll", "gnosis", "mantle",
+  "celo", "blast", "sei", "berachain", "hyperliquid", "monad", "unichain",
+]);
+
 export function parseTokenAndChain(tokenRaw, chainRaw) {
   let raw = String(tokenRaw ?? "").trim();
   let chain = chainRaw != null && String(chainRaw).trim() !== "" ? String(chainRaw).trim() : null;
@@ -199,18 +207,18 @@ export function parseTokenAndChain(tokenRaw, chainRaw) {
   const colon = raw.match(/^([a-zA-Z0-9_-]+)[:/](.+)$/);
   if (colon) {
     const maybeChain = colon[1].toLowerCase();
-    if (RPCS[maybeChain] || CHAIN_ALIASES[maybeChain]) {
+    if (RPCS[maybeChain] || CHAIN_ALIASES[maybeChain] || UNSUPPORTED_CHAINS.has(maybeChain)) {
       if (!chain) chain = maybeChain;
       raw = colon[2].trim();
     }
   }
 
-  // Handle "token on <chain>" or "token (<chain>)"
+  // Handle "token on <chain>" or "token (<chain>)" — refuse unsupported chains explicitly
   if (!chain) {
     const onMatch = raw.match(/\bon\s+([a-zA-Z0-9\s-]+?)(?:[.,?)]|$)/i);
     if (onMatch) {
       const candidate = onMatch[1].trim().toLowerCase();
-      if (RPCS[candidate] || CHAIN_ALIASES[candidate]) {
+      if (RPCS[candidate] || CHAIN_ALIASES[candidate] || UNSUPPORTED_CHAINS.has(candidate)) {
         chain = candidate;
         raw = raw.replace(onMatch[0], " ").trim();
       }
@@ -220,7 +228,7 @@ export function parseTokenAndChain(tokenRaw, chainRaw) {
     const paren = raw.match(/\(([^)]+)\)/);
     if (paren) {
       const candidate = paren[1].trim().toLowerCase();
-      if (RPCS[candidate] || CHAIN_ALIASES[candidate]) {
+      if (RPCS[candidate] || CHAIN_ALIASES[candidate] || UNSUPPORTED_CHAINS.has(candidate)) {
         chain = candidate;
         raw = raw.replace(paren[0], " ").trim();
       }
@@ -289,13 +297,12 @@ async function resolveTokenDynamic(tokenInput, chain) {
         const exact = items.filter(
           (x) => (x.symbol || "").toLowerCase() === qLow || (x.name || "").toLowerCase() === qLow
         );
-        const pool = exact.length ? exact : items;
-        pool.sort((a, b) => Number(b.holders_count ?? b.holders ?? 0) - Number(a.holders_count ?? a.holders ?? 0));
-        if (pool[0]) {
+        exact.sort((a, b) => Number(b.holders_count ?? b.holders ?? 0) - Number(a.holders_count ?? a.holders ?? 0));
+        if (exact[0]) {
           return {
-            address: pool[0].address_hash || pool[0].address,
-            symbol: pool[0].symbol || null,
-            name: pool[0].name || null,
+            address: exact[0].address_hash || exact[0].address,
+            symbol: exact[0].symbol || null,
+            name: exact[0].name || null,
           };
         }
       }

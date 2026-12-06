@@ -84,13 +84,25 @@ curl "http://localhost:8710/v1/token-supply?token=USDT%20on%20polygon"
 # Multi-source distinct token holder count (bounties#209)
 curl "http://localhost:8710/v1/token-holders?token=USDC&chain=base"
 
-# Run offline unit tests, 28-case validation simulation, and cross-source self-test
+# Run offline unit tests, 28-case validation simulation, preflight demo, and benchmark
 npm test
 npm run evalsim
+npm run preflight:demo
+npm run benchmark
 npm run selftest
 ```
 
 Live public endpoint: `https://hermes-node.tail007e79.ts.net:8443`
+
+### Companion Preflight Gate & Market Scoreboard (Mission 14 / Track 01)
+
+`scripts/preflight.mjs` turns Plumbline's verified reads into an actionable `PASS / HOLD / REJECT` preflight gate for staking validators and ERC-20 tokens (either `--direct` at zero cost, or `--telegraph` buying through `telegraph-purse` with paid receipts):
+
+```bash
+node scripts/preflight.mjs --demo                              # 4 curated scenarios (PASS / REJECT / PASS / HOLD)
+node scripts/preflight.mjs --validator 206 --telegraph         # live paid check via Telegraph pinned to plumbline
+node scripts/benchmark.mjs --telegraph --vs-market --write     # receipted Plumbline vs. market scoreboard
+```
 
 ## Safety, Privacy & Guardrails
 

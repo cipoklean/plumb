@@ -14,6 +14,7 @@ import {
   TOKENS,
 } from "../src/token.mjs";
 import { evidenceHash } from "../src/rpc.mjs";
+import { decideValidator, decideToken } from "../scripts/preflight.mjs";
 
 test("beacon epochOrNull maps uint64 max to null and keeps valid epochs", () => {
   assert.equal(epochOrNull("18446744073709551615"), null);
@@ -45,6 +46,8 @@ test("parseTokenAndChain extracts chain from colon, 'on', parens, and addresses"
   );
   assert.deepEqual(parseTokenAndChain("USD Coin", "arbitrum"), { tokenInput: "USD Coin", chain: "arbitrum" });
   assert.deepEqual(parseTokenAndChain("USDC", "8453"), { tokenInput: "USDC", chain: "base" });
+  assert.throws(() => parseTokenAndChain("USDC on solana", null), /unsupported chain/);
+  assert.throws(() => parseTokenAndChain("solana:USDC", null), /unsupported chain/);
 });
 
 test("resolveTokenStatic maps symbols, full names, and chain-distinct contracts", () => {
@@ -107,4 +110,31 @@ test("miners/plumb.yaml declares all 4 canonical intents, params, and intent_map
   ]) {
     assert.ok(y.includes(needle), `YAML missing expected entry: ${needle}`);
   }
+});
+
+test("preflight decision policy: PASS healthy/0x02, REJECT slashed/zero/concentrated, HOLD on error/high gas", () => {
+  assert.equal(
+    decideValidator({ validator: { signal_status: "ok", validator_index: 206, status: "active_ongoing", slashed: false, effective_balance: 314000000000, validator_type: "consolidated_or_compounding" }, gas: { signal_status: "ok", gas_price_gwei: 0.2 } }).decision,
+    "PASS"
+  );
+  assert.equal(
+    decideValidator({ validator: { signal_status: "ok", validator_index: 1731581, status: "withdrawal_done", slashed: true, effective_balance: 0 } }).decision,
+    "REJECT"
+  );
+  assert.equal(
+    decideValidator({ validator: { signal_status: "error", error: "timeout" } }).decision,
+    "HOLD"
+  );
+  assert.equal(
+    decideToken({ supply: { signal_status: "ok", chain: "polygon", total_supply: 769000000 }, holders: { signal_status: "ok", holders_count: 500000, token_symbol: "USDT" }, gas: { signal_status: "ok", chain: "polygon", gas_price_gwei: 250 } }).decision,
+    "PASS"
+  );
+  assert.equal(
+    decideToken({ supply: { signal_status: "ok", chain: "ethereum", total_supply: 1000000 }, holders: { signal_status: "ok", holders_count: 12 }, gas: { signal_status: "ok", chain: "ethereum", gas_price_gwei: 1 } }).decision,
+    "REJECT"
+  );
+  assert.equal(
+    decideToken({ supply: { signal_status: "error", error: "unsupported chain" }, holders: { signal_status: "error" } }).decision,
+    "HOLD"
+  );
 });

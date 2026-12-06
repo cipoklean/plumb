@@ -10,7 +10,9 @@
     "start": "node src/server.mjs",
     "test": "node --test test/unit.test.mjs",
     "evalsim": "node test/eval-sim.mjs",
-    "selftest": "node test/self-test.mjs"
+    "selftest": "node test/self-test.mjs",
+    "preflight:demo": "node scripts/preflight.mjs --demo",
+    "benchmark": "node scripts/benchmark.mjs"
   },
   "license": "MIT"
 }
