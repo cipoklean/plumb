@@ -1,37 +1,45 @@
-// token.mjs — exact token supply and holder-count verification.
+// token.mjs — exact token supply and multi-source token holder-count verification.
 //
-// Incumbent failures this exists to fix (telegraphprotocol/bounties):
-//  - #253: a supply miner answers a USDT question with USDC's supply and cannot
-//    select chains. Correct supply is one exact totalSupply() read on the right
-//    contract on the right chain — so we key everything by (chain, contract).
-//  - #209: a holder-count miner answers ~9.59M for literally every token.
-//    Holder counts are indexer data — there is no chain opcode for them — so we
-//    read them from Blockscout and SAY so. Evidence-class honesty is the product.
+// Incumbent failures this module fixes (telegraphprotocol/bounties):
+//  - #253: supply miner confuses USDT/USDC and cannot select chains. We key every
+//    read by explicit (chain, contract) and scale with exact BigInt arithmetic.
+//  - #209: holder-count miner returns ~9.59M for every token. We read Blockscout v2
+//    (Ethereum, Base, Polygon, Arbitrum, Optimism) with GeckoTerminal fallback across
+//    all 7 chains (including BSC & Avalanche) and Ethplorer fallback on Ethereum,
+//    naming the exact source URL and timestamp in every answer.
 
-import { rpcCall } from "./rpc.mjs";
+import { rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
 
-const RPCS = {
-  ethereum: ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"],
-  base: ["https://base-rpc.publicnode.com"],
-  polygon: ["https://polygon-bor-rpc.publicnode.com"],
-  arbitrum: ["https://arbitrum-one-rpc.publicnode.com"],
-  optimism: ["https://optimism-rpc.publicnode.com"],
-  bsc: ["https://bsc-rpc.publicnode.com"],
-  avalanche: ["avalanche-c-chain-rpc.publicnode.com".replace(/^/,"https://")],
+export const RPCS = {
+  ethereum: ["https://ethereum-rpc.publicnode.com", "https://rpc.mevblocker.io", "https://eth.drpc.org"],
+  base: ["https://base-rpc.publicnode.com", "https://mainnet.base.org"],
+  polygon: ["https://polygon-bor-rpc.publicnode.com", "https://polygon.drpc.org"],
+  arbitrum: ["https://arbitrum-one-rpc.publicnode.com", "https://arb1.arbitrum.io/rpc"],
+  optimism: ["https://optimism-rpc.publicnode.com", "https://mainnet.optimism.io"],
+  bsc: ["https://bsc-rpc.publicnode.com", "https://bsc-dataseed.binance.org"],
+  avalanche: ["https://avalanche-c-chain-rpc.publicnode.com", "https://api.avax.network/ext/bc/C/rpc"],
 };
-const BLOCKSCOUT = {
+
+export const BLOCKSCOUT = {
   ethereum: "https://eth.blockscout.com",
   base: "https://base.blockscout.com",
   polygon: "https://polygon.blockscout.com",
   arbitrum: "https://arbitrum.blockscout.com",
-  optimism: "https://optimism.blockscout.com",
-  bsc: "https://bsc.blockscout.com",
-  avalanche: "https://avalanche.blockscout.com",
+  optimism: "https://explorer.optimism.io",
 };
-// Canonical well-known tokens per chain. The multi-chain table IS the fix for #253:
-// the same symbol is a different contract on every chain, and confusing them is
-// exactly the incumbent failure.
-const TOKENS = {
+
+const GECKO_NET = {
+  ethereum: "eth",
+  base: "base",
+  polygon: "polygon_pos",
+  arbitrum: "arbitrum",
+  optimism: "optimism",
+  bsc: "bsc",
+  avalanche: "avax",
+};
+
+// Verified canonical ERC-20 contracts keyed by (chain, symbol).
+export const TOKENS = {
   ethereum: {
     USDT: "0xdAC17F958D2ee523a2206206994597C13D831ec7",
     USDC: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
@@ -42,17 +50,33 @@ const TOKENS = {
     UNI: "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984",
     SHIB: "0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE",
     PEPE: "0x6982508145454Ce325dDbE47a25d4ec3d2311933",
+    AAVE: "0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9",
+    STETH: "0xae7ab96520DE3A18E5e111B5EaAb095312D7fE84",
+    WSTETH: "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
+    LDO: "0x5A98FcBEA516Cf06857215779Fd812CA3beF1B32",
+    MKR: "0x9f8F72aA9304c8B593d555F12eF6589cC3A579A2",
+    CRV: "0xD533a949740bb3306d119CC777fa900bA034cd52",
+    ENS: "0xC18360217D8F7Ab5e7c516566761Ea12Ce7F9D72",
+    COMP: "0xc00e94Cb662C3520282E6f5717214004A7f26888",
+    USDE: "0x4c9EDD5852cd905f086C759E8383e09bff1E68B3",
+    PYUSD: "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8",
+    CBBTC: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf",
   },
   base: {
     USDC: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
     DAI: "0x50c5725949A6F0c72E6C4a641F24049A917DB0Cb",
     WETH: "0x4200000000000000000000000000000000000006",
+    CBBTC: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf",
+    AERO: "0x940181a94A35A4569E4529A3CDfB74e38FD98631",
+    BRETT: "0x532f27101965dd16442E59d40670FaF5eBB142E4",
   },
   polygon: {
-    "USDT": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
-    "USDC": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+    USDT: "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
+    USDC: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
     WETH: "0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619",
     WBTC: "0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6",
+    DAI: "0x8f3Cf7ad23Cd3CaDbD9735AFf958023239c6A063",
+    LINK: "0x53E0bca35eC356BD5ddDFebbD1Fc0fD03FaBad39",
   },
   arbitrum: {
     USDT: "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
@@ -61,6 +85,8 @@ const TOKENS = {
     WBTC: "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f",
     LINK: "0xf97f4df75117a78c1A5a0DBb814Af92458539FB4",
     UNI: "0xFa7F8980b0f1E64A2062791cc3b0871572f1F7f0",
+    ARB: "0x912CE59144191C1204E64559FE8253a0e49E6548",
+    DAI: "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1",
   },
   optimism: {
     USDT: "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58",
@@ -68,93 +94,469 @@ const TOKENS = {
     WETH: "0x4200000000000000000000000000000000000006",
     WBTC: "0x68f180fcCe6836688e9084f035309E29Bf0A2095",
     LINK: "0x350a791Bfc2C21F9Ed5d10980Dad2e2638ffa7f6",
+    OP: "0x4200000000000000000000000000000000000042",
+    DAI: "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1",
+  },
+  bsc: {
+    USDT: "0x55d398326f99059fF775485246999027B3197955",
+    USDC: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+    WBNB: "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+    CAKE: "0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82",
+    DAI: "0x1AF3F329e8BE154074D8769D1FFa4eE058B1DBc3",
+  },
+  avalanche: {
+    USDC: "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E",
+    USDT: "0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7",
+    WAVAX: "0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7",
   },
 };
-const ALIASES = { eth: "ethereum", mainnet: "ethereum", matic: "polygon", arb: "arbitrum", op: "optimism" };
 
-function normNetwork(raw) {
-  const k = ALIASES[String(raw || "").toLowerCase()] || String(raw || "").toLowerCase();
+const NAME_TO_SYMBOL = {
+  tether: "USDT",
+  "tether usd": "USDT",
+  "usd coin": "USDC",
+  "usd-coin": "USDC",
+  "circle usd": "USDC",
+  "dai stablecoin": "DAI",
+  "wrapped ether": "WETH",
+  "wrapped eth": "WETH",
+  "wrapped bitcoin": "WBTC",
+  "wrapped btc": "WBTC",
+  chainlink: "LINK",
+  uniswap: "UNI",
+  "shiba inu": "SHIB",
+  pepe: "PEPE",
+  aave: "AAVE",
+  "lido staked ether": "STETH",
+  "lido staked eth": "STETH",
+  "wrapped steth": "WSTETH",
+  "lido dao": "LDO",
+  maker: "MKR",
+  "curve dao": "CRV",
+  "curve dao token": "CRV",
+  "ethereum name service": "ENS",
+  compound: "COMP",
+  "ethena usde": "USDE",
+  "paypal usd": "PYUSD",
+  "coinbase wrapped btc": "CBBTC",
+  aerodrome: "AERO",
+  "aerodrome finance": "AERO",
+  arbitrum: "ARB",
+  optimism: "OP",
+  pancakeswap: "CAKE",
+  "wrapped bnb": "WBNB",
+  "wrapped avax": "WAVAX",
+};
+
+const CHAIN_ALIASES = {
+  eth: "ethereum",
+  mainnet: "ethereum",
+  "ethereum mainnet": "ethereum",
+  "1": "ethereum",
+  "base mainnet": "base",
+  "8453": "base",
+  matic: "polygon",
+  pol: "polygon",
+  "polygon pos": "polygon",
+  "polygon mainnet": "polygon",
+  "137": "polygon",
+  arb: "arbitrum",
+  "arbitrum one": "arbitrum",
+  "42161": "arbitrum",
+  op: "optimism",
+  "op mainnet": "optimism",
+  "optimism mainnet": "optimism",
+  "10": "optimism",
+  bnb: "bsc",
+  binance: "bsc",
+  "bnb chain": "bsc",
+  "bnb smart chain": "bsc",
+  "binance smart chain": "bsc",
+  "56": "bsc",
+  avax: "avalanche",
+  "avalanche c-chain": "avalanche",
+  "43114": "avalanche",
+};
+
+const CHAIN_PATTERN = /\b(ethereum\s+mainnet|ethereum|eth|mainnet|base\s+mainnet|base|polygon\s+pos|polygon\s+mainnet|polygon|matic|arbitrum\s+one|arbitrum|arb|op\s+mainnet|optimism\s+mainnet|optimism|op|bnb\s+smart\s+chain|binance\s+smart\s+chain|bnb\s+chain|bsc|bnb|avalanche\s+c-chain|avalanche|avax)\b/i;
+
+export function normalizeChain(raw) {
+  const cleaned = String(raw || "").trim().toLowerCase().replace(/^eip155:/, "");
+  const k = CHAIN_ALIASES[cleaned] || cleaned;
   if (!RPCS[k]) {
-    const err = new Error(`unsupported network '${raw}'. supported: ${Object.keys(RPCS).join(", ")}`);
-    err.http = 400; throw err;
+    const err = new Error(`unsupported chain '${raw}'. supported: ${Object.keys(RPCS).join(", ")}`);
+    err.http = 400;
+    throw err;
   }
   return k;
 }
 
-export function resolveToken(tokenRaw, network) {
-  const t = String(tokenRaw || "").trim();
-  if (/^0x[0-9a-fA-F]{40}$/.test(t)) return { address: t, symbol: null };
-  const sym = t.toUpperCase().replace(/^\$/, "");
-  const addr = TOKENS[network]?.[sym];
-  if (!addr) {
-    const known = Object.keys(TOKENS[network] || {});
-    const err = new Error(
-      known.length
-        ? `unknown token '${t}' on ${network}; known symbols: ${known.join(", ")} — or pass the 0x contract address directly`
-        : `no symbol table on ${network} — pass the 0x contract address directly`
-    );
-    err.http = 400; throw err;
+export function parseTokenAndChain(tokenRaw, chainRaw) {
+  let raw = String(tokenRaw ?? "").trim();
+  let chain = chainRaw != null && String(chainRaw).trim() !== "" ? String(chainRaw).trim() : null;
+
+  // Handle "chain:token" or "chain/token" (e.g. "ethereum:USDC", "base:0x8335...")
+  const colon = raw.match(/^([a-zA-Z0-9_-]+)[:/](.+)$/);
+  if (colon) {
+    const maybeChain = colon[1].toLowerCase();
+    if (RPCS[maybeChain] || CHAIN_ALIASES[maybeChain]) {
+      if (!chain) chain = maybeChain;
+      raw = colon[2].trim();
+    }
   }
-  return { address: addr, symbol: sym };
+
+  // Handle "token on <chain>" or "token (<chain>)"
+  if (!chain) {
+    const onMatch = raw.match(/\bon\s+([a-zA-Z0-9\s-]+?)(?:[.,?)]|$)/i);
+    if (onMatch) {
+      const candidate = onMatch[1].trim().toLowerCase();
+      if (RPCS[candidate] || CHAIN_ALIASES[candidate]) {
+        chain = candidate;
+        raw = raw.replace(onMatch[0], " ").trim();
+      }
+    }
+  }
+  if (!chain) {
+    const paren = raw.match(/\(([^)]+)\)/);
+    if (paren) {
+      const candidate = paren[1].trim().toLowerCase();
+      if (RPCS[candidate] || CHAIN_ALIASES[candidate]) {
+        chain = candidate;
+        raw = raw.replace(paren[0], " ").trim();
+      }
+    }
+  }
+  if (!chain) {
+    const embedded = raw.match(CHAIN_PATTERN);
+    if (embedded && raw.length > embedded[0].length + 2) {
+      chain = embedded[1];
+      raw = raw.replace(embedded[0], " ").trim();
+    }
+  }
+
+  const network = normalizeChain(chain || "ethereum");
+
+  // Extract 0x address if present anywhere in the string
+  const addrMatch = raw.match(/0x[0-9a-fA-F]{40}/);
+  if (addrMatch) {
+    return { tokenInput: addrMatch[0], chain: network };
+  }
+
+  // Strip surrounding noise like "$USDC", "(USDC)", "token", punctuation
+  const parenSym = raw.match(/\(([A-Za-z0-9.]{2,12})\)/);
+  if (parenSym) {
+    const sym = parenSym[1].toUpperCase();
+    if (TOKENS[network]?.[sym]) return { tokenInput: sym, chain: network };
+  }
+  const cleaned = raw.replace(/^\$/, "").replace(/[?!.,]+$/, "").trim();
+  return { tokenInput: cleaned, chain: network };
 }
 
-async function erc20(endpoints, address, selector) {
-  const { result } = await rpcCall(endpoints, "eth_call", [{ to: address, data: selector }, "latest"]);
-  return BigInt(result);
+export function resolveTokenStatic(tokenInput, chain) {
+  const t = String(tokenInput || "").trim();
+  if (/^0x[0-9a-fA-F]{40}$/.test(t)) return { address: t, symbol: null };
+  const upper = t.toUpperCase().replace(/^\$/, "");
+  if (TOKENS[chain]?.[upper]) return { address: TOKENS[chain][upper], symbol: upper };
+  const mapped = NAME_TO_SYMBOL[t.toLowerCase()];
+  if (mapped && TOKENS[chain]?.[mapped]) return { address: TOKENS[chain][mapped], symbol: mapped };
+  // Try scanning words inside a longer label like "Tether USD USDT"
+  for (const word of t.split(/[\s(),/-]+/)) {
+    const w = word.toUpperCase().replace(/^\$/, "");
+    if (w && TOKENS[chain]?.[w]) return { address: TOKENS[chain][w], symbol: w };
+  }
+  return null;
 }
 
-export async function tokenSupply(tokenRaw, networkRaw) {
-  const network = normNetwork(networkRaw);
-  const { address, symbol } = resolveToken(tokenRaw, network);
-  const [raw, decimals] = await Promise.all([
-    erc20(RPCS[network], address, "0x18160ddd"),           // totalSupply()
-    erc20(RPCS[network], address, "0x313ce567").catch(() => 18n), // decimals()
-  ]);
+async function resolveTokenDynamic(tokenInput, chain) {
+  const query = String(tokenInput || "").trim();
+  if (!query) return null;
+
+  // 1. Blockscout token search (exact symbol/name ranked by holders)
+  const bsBase = BLOCKSCOUT[chain];
+  if (bsBase) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 6000);
+      const res = await fetch(`${bsBase}/api/v2/tokens?q=${encodeURIComponent(query)}`, {
+        signal: ctrl.signal,
+        headers: { accept: "application/json", "user-agent": USER_AGENT },
+      });
+      clearTimeout(t);
+      if (res.ok) {
+        const body = await res.json();
+        const items = (body.items || []).filter((x) => (x.type || "ERC-20") === "ERC-20" && (x.address_hash || x.address));
+        const qLow = query.toLowerCase();
+        const exact = items.filter(
+          (x) => (x.symbol || "").toLowerCase() === qLow || (x.name || "").toLowerCase() === qLow
+        );
+        const pool = exact.length ? exact : items;
+        pool.sort((a, b) => Number(b.holders_count ?? b.holders ?? 0) - Number(a.holders_count ?? a.holders ?? 0));
+        if (pool[0]) {
+          return {
+            address: pool[0].address_hash || pool[0].address,
+            symbol: pool[0].symbol || null,
+            name: pool[0].name || null,
+          };
+        }
+      }
+    } catch { /* fall through to GeckoTerminal */ }
+  }
+
+  // 2. GeckoTerminal pool search (works on all 7 chains including BSC & Avalanche)
+  const geckoNet = GECKO_NET[chain];
+  if (geckoNet) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 6000);
+      const res = await fetch(
+        `https://api.geckoterminal.com/api/v2/search/pools?query=${encodeURIComponent(query)}&network=${geckoNet}`,
+        { signal: ctrl.signal, headers: { accept: "application/json", "user-agent": USER_AGENT } }
+      );
+      clearTimeout(t);
+      if (res.ok) {
+        const body = await res.json();
+        const prefix = `${geckoNet}_`;
+        for (const p of body.data || []) {
+          const baseId = p?.relationships?.base_token?.data?.id || "";
+          const name = (p?.attributes?.name || "").split("/")[0].trim();
+          if (baseId.startsWith(prefix)) {
+            const addr = baseId.slice(prefix.length);
+            if (/^0x[0-9a-fA-F]{40}$/.test(addr)) {
+              return { address: addr, symbol: name || null, name: null };
+            }
+          }
+        }
+      }
+    } catch { /* no match */ }
+  }
+
+  return null;
+}
+
+async function resolveToken(tokenRaw, chainRaw) {
+  const { tokenInput, chain } = parseTokenAndChain(tokenRaw, chainRaw);
+  const hit = resolveTokenStatic(tokenInput, chain) || (await resolveTokenDynamic(tokenInput, chain));
+  if (!hit) {
+    const known = Object.keys(TOKENS[chain] || {});
+    const err = new Error(
+      `unknown token '${tokenInput}' on ${chain}; pass a 0x contract address or known symbol (${known.join(", ")})`
+    );
+    err.http = 400;
+    throw err;
+  }
+  return { ...hit, chain };
+}
+
+async function erc20Call(endpoints, address, selector) {
+  return rpcCall(endpoints, "eth_call", [{ to: address, data: selector }, "latest"]);
+}
+
+export function decodeAbiString(hex) {
+  if (!hex || hex === "0x") return null;
+  const clean = hex.slice(2);
+  try {
+    const buf = Buffer.from(clean, "hex");
+    if (buf.length === 32) {
+      const s = buf.toString("utf8").replace(/\0+$/g, "").trim();
+      return s || null;
+    }
+    if (buf.length >= 64) {
+      const offset = Number(BigInt("0x" + clean.slice(0, 64)));
+      if (offset < buf.length && offset + 32 <= buf.length) {
+        const len = Number(BigInt("0x" + clean.slice(offset * 2, offset * 2 + 64)));
+        if (len > 0 && len <= 128 && offset + 32 + len <= buf.length) {
+          return buf.subarray(offset + 32, offset + 32 + len).toString("utf8").replace(/\0+$/g, "").trim() || null;
+        }
+      }
+    }
+  } catch { /* non-standard */ }
+  return null;
+}
+
+export function scaleTokenUnits(rawBigInt, decimals, maxFracDigits = 6) {
   const dec = Number(decimals);
-  const human = Number(raw) / 10 ** dec;
-  const label = symbol || `token ${address}`;
+  if (dec <= 0) return { num: Number(rawBigInt), str: rawBigInt.toString() };
+  const base = 10n ** BigInt(dec);
+  const whole = rawBigInt / base;
+  const rem = rawBigInt % base;
+  if (rem === 0n) return { num: Number(whole), str: whole.toString() };
+  const fracFull = rem.toString().padStart(dec, "0");
+  const fracTrimmed = fracFull.slice(0, maxFracDigits).replace(/0+$/, "");
+  const str = fracTrimmed ? `${whole}.${fracTrimmed}` : whole.toString();
+  return { num: Number(str), str };
+}
+
+export async function tokenSupply(tokenRaw, chainRaw) {
+  const { address, symbol: resolvedSym, chain } = await resolveToken(tokenRaw, chainRaw);
+  const endpoints = RPCS[chain];
+
+  const [supRes, decRes, symRes] = await Promise.all([
+    erc20Call(endpoints, address, "0x18160ddd"),                      // totalSupply()
+    erc20Call(endpoints, address, "0x313ce567").catch(() => null),    // decimals()
+    resolvedSym ? Promise.resolve(null) : erc20Call(endpoints, address, "0x95d89b41").catch(() => null), // symbol()
+  ]);
+
+  const raw = BigInt(supRes.result);
+  const dec = decRes?.result && decRes.result !== "0x" ? Number(BigInt(decRes.result)) : 18;
+  const symbol = resolvedSym || decodeAbiString(symRes?.result) || null;
+  const { num: totalSupplyVal, str: supplyStr } = scaleTokenUnits(raw, dec, 6);
+  const asOf = new Date().toISOString();
+  const label = symbol ? `${symbol} (${address})` : `token ${address}`;
+
   return {
-    token: symbol || null,
+    token: address,
+    token_symbol: symbol,
     contract_address: address,
-    network,
-    total_supply: human,
-    answer: human,
+    chain,
+    network: chain,
+    total_supply: totalSupplyVal,
     decimals: dec,
-    ground_truth_source: `direct totalSupply() read on ${network}`,
-    as_of: new Date().toISOString(),
+    ground_truth_source: `direct eth_call totalSupply() on ${chain} via ${supRes.endpoint}`,
+    evidence_sha256: evidenceHash({ chain, address, totalSupplyHex: supRes.result, decimals: dec }),
+    as_of: asOf,
     confidence: 1.0,
-    summary: `The total supply of ${label} on ${network} is ${String(Math.round(human * 100) / 100)} ${symbol || "tokens"}. (Exact totalSupply() contract read at ${new Date().toISOString()} UTC.)`,
+    summary: `The total supply of ${label} on ${chain} is ${supplyStr} ${symbol || "tokens"} (exact on-chain totalSupply() read with ${dec} decimals via ${supRes.endpoint} at ${asOf}).`,
   };
 }
 
-export async function tokenHolders(tokenRaw, networkRaw) {
-  const network = normNetwork(networkRaw);
-  const { address, symbol } = resolveToken(tokenRaw, network);
-  const base = BLOCKSCOUT[network];
+async function fetchBlockscoutHolders(chain, address) {
+  const base = BLOCKSCOUT[chain];
+  if (!base) return null;
+  const url = `${base}/api/v2/tokens/${address}`;
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), 10000);
-  const res = await fetch(`${base}/api/v2/tokens/${address}/counters`, { signal: ctrl.signal, headers: { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) plumbline-miner" } });
-  clearTimeout(t);
-  if (!res.ok) {
-    const err = new Error(`indexer returned HTTP ${res.status} for ${address} on ${network}`);
-    err.http = 502; throw err;
+  const t = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(url, {
+      redirect: "follow",
+      signal: ctrl.signal,
+      headers: { accept: "application/json", "user-agent": USER_AGENT },
+    });
+    clearTimeout(t);
+    if (!res.ok) return null;
+    const body = await res.json();
+    let count = Number(body.holders_count ?? body.holders);
+    let sourceUrl = url;
+    if (!Number.isFinite(count) || count <= 0) {
+      const cUrl = `${base}/api/v2/tokens/${address}/counters`;
+      const ctrl2 = new AbortController();
+      const t2 = setTimeout(() => ctrl2.abort(), 6000);
+      const r2 = await fetch(cUrl, {
+        redirect: "follow",
+        signal: ctrl2.signal,
+        headers: { accept: "application/json", "user-agent": USER_AGENT },
+      });
+      clearTimeout(t2);
+      if (r2.ok) {
+        const b2 = await r2.json();
+        count = Number(b2.token_holders_count ?? b2.holders_count ?? b2.holders);
+        sourceUrl = cUrl;
+      }
+    }
+    if (!Number.isFinite(count) || count < 0) return null;
+    return {
+      holders_count: Math.trunc(count),
+      symbol: body.symbol || null,
+      name: body.name || null,
+      source: `Blockscout indexer (${sourceUrl})`,
+      as_of: new Date().toISOString(),
+      raw: body,
+    };
+  } catch {
+    clearTimeout(t);
+    return null;
   }
-  const body = await res.json();
-  const holders = Number(body.token_holders_count ?? body.holders_count ?? body.holders);
-  if (!Number.isFinite(holders)) {
-    const err = new Error(`indexer response had no holder count for ${address} on ${network}`);
-    err.http = 502; throw err;
+}
+
+async function fetchGeckoTerminalHolders(chain, address) {
+  const net = GECKO_NET[chain];
+  if (!net) return null;
+  const url = `https://api.geckoterminal.com/api/v2/networks/${net}/tokens/${address.toLowerCase()}/info`;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(url, {
+      signal: ctrl.signal,
+      headers: { accept: "application/json", "user-agent": USER_AGENT },
+    });
+    clearTimeout(t);
+    if (!res.ok) return null;
+    const body = await res.json();
+    const attrs = body?.data?.attributes || {};
+    const count = Number(attrs?.holders?.count);
+    if (!Number.isFinite(count) || count < 0) return null;
+    return {
+      holders_count: Math.trunc(count),
+      symbol: attrs.symbol || null,
+      name: attrs.name || null,
+      source: `GeckoTerminal token index (${url})`,
+      as_of: attrs?.holders?.last_updated || new Date().toISOString(),
+      raw: body,
+    };
+  } catch {
+    clearTimeout(t);
+    return null;
   }
-  const label = symbol || `token ${address}`;
+}
+
+async function fetchEthplorerHolders(chain, address) {
+  if (chain !== "ethereum") return null;
+  const url = `https://api.ethplorer.io/getTokenInfo/${address}?apiKey=freekey`;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(url, {
+      signal: ctrl.signal,
+      headers: { accept: "application/json", "user-agent": USER_AGENT },
+    });
+    clearTimeout(t);
+    if (!res.ok) return null;
+    const body = await res.json();
+    const count = Number(body.holdersCount);
+    if (!Number.isFinite(count) || count < 0) return null;
+    return {
+      holders_count: Math.trunc(count),
+      symbol: body.symbol || null,
+      name: body.name || null,
+      source: `Ethplorer indexer (https://api.ethplorer.io/getTokenInfo/${address})`,
+      as_of: new Date().toISOString(),
+      raw: body,
+    };
+  } catch {
+    clearTimeout(t);
+    return null;
+  }
+}
+
+export async function tokenHolders(tokenRaw, chainRaw) {
+  const { address, symbol: resolvedSym, name: resolvedName, chain } = await resolveToken(tokenRaw, chainRaw);
+
+  const hit =
+    (await fetchBlockscoutHolders(chain, address)) ||
+    (await fetchGeckoTerminalHolders(chain, address)) ||
+    (await fetchEthplorerHolders(chain, address));
+
+  if (!hit) {
+    const err = new Error(`holder count unavailable from public indexers for ${address} on ${chain}`);
+    err.http = 502;
+    throw err;
+  }
+
+  const tokenSymbol = hit.symbol || resolvedSym || null;
+  const tokenName = hit.name || resolvedName || null;
+  const label = tokenSymbol ? `${tokenSymbol} (${address})` : `token ${address}`;
+
   return {
-    token: symbol || null,
+    token: address,
+    chain,
+    network: chain,
+    holders_count: hit.holders_count,
+    token_symbol: tokenSymbol,
+    token_name: tokenName,
     contract_address: address,
-    network,
-    holder_count: holders,
-    answer: holders,
-    ground_truth_source: `Blockscout indexer (${base}) — holder counts are index data, not a chain opcode; the source is named so you can verify it`,
-    as_of: new Date().toISOString(),
+    ground_truth_source: hit.source,
+    evidence_sha256: evidenceHash(hit.raw),
+    as_of: hit.as_of,
     confidence: 0.95,
-    summary: `${label} on ${network} has ${String(holders)} holders. (Blockscout indexer count, read at ${new Date().toISOString()} UTC.)`,
+    summary: `${label} on ${chain} has ${hit.holders_count} distinct holder addresses (${hit.source}, as of ${hit.as_of}).`,
   };
 }

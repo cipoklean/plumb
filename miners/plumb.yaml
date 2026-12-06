@@ -4,75 +4,79 @@ slug: plumbline
 protocol: generic
 name: Plumbline — verified chain truth
 description: >-
-  Chain-verification intelligence read directly from ground truth: beacon-chain
-  state for validator status, balances and slashing history, direct RPC reads for
-  gas prices, exact totalSupply() contract reads keyed by chain, and indexer-labeled
-  holder counts. Every answer names its source and read time — never assumed, never
-  scraped, never an HTML page.
+  Deterministic chain-verification intelligence read directly from public ground
+  truth with a SHA-256 evidence hash on every answer: Ethereum beacon-chain state
+  for validator effective balance and slashing history (including 0x02 consolidated
+  validators), multi-RPC quorum gas prices with native-token transfer cost across
+  7 EVM chains, exact BigInt totalSupply() contract reads keyed by chain, and
+  multi-source indexer holder counts (Blockscout + GeckoTerminal + Ethplorer).
 base_url: https://hermes-node.tail007e79.ts.net:8443
+
+docs:
+  repository: https://github.com/cipoklean/plumb
+
+rate_limit_per_sec: 5
+cache_ttl_sec: 0
+circuit_threshold: 5
+circuit_cooldown_seconds: 30
 
 endpoints:
   - path: /validator-performance
     external_path: /v1/validator-performance
     method: GET
     description: >-
-      Exact performance and status verification for one ethereum mainnet validator
-      by its beacon-chain index: status, slashed flag, balance and effective balance
-      in ETH (correct for consolidated/compounding validators above 32 ETH),
-      activation and exit epochs, plus attestation reward performance over 1/7/31
-      days when available. Use for any question about a validator's uptime,
-      attestation performance, slashing history or staking yield.
+      Exact Ethereum mainnet beacon-chain validator state by validator_index or
+      0x pubkey: status, slashed flag, effective_balance in gwei and ETH (accurate
+      for consolidated/compounding 0x02 validators above 32 ETH and slashed
+      zero-balance validators), total balance, activation/exit epochs, and head
+      slot/epoch.
     intents: [VALIDATOR_PERFORMANCE_VERIFY_GENERAL]
     params:
       query:
         required:
-          - name: index
+          - name: validator_index
             type: integer
             intents: ["*"]
             description: >-
-              The beacon-chain validator index: a non-negative integer such as 1 or
-              412903. If the question names a validator by index, pass that number
-              here unchanged, however large.
+              Ethereum beacon-chain validator index as a non-negative integer
+              (e.g. 1, 206, 412903, 1731581). Pass the exact integer unchanged.
         optional:
-          - name: network
+          - name: chain
             type: string
             intents: ["*"]
             description: >-
-              The proof-of-stake network. Only 'ethereum' is supported today; omit
-              unless the question names a different network.
-    param_map:
-      index: index
-      network: network
+              Proof-of-stake network. Defaults to ethereum; only ethereum mainnet
+              is supported.
 
   - path: /gas-price
     external_path: /v1/gas-price
     method: GET
     description: >-
-      The current transaction fee level on a named blockchain network, read live by
-      direct RPC eth_gasPrice plus EIP-1559 base fee and median priority fee.
-      Returns gwei values with a UTC timestamp. Use for any question about current
-      gas prices or transaction costs on ethereum, base, polygon, arbitrum, optimism, bsc or avalanche.
+      Current transaction gas price in gwei via multi-RPC quorum plus EIP-1559
+      base/priority fee breakdown and estimated 21,000-gas transfer fee in USD
+      using the chain's native token spot price. Supports ethereum, base, polygon,
+      arbitrum, optimism, bsc, and avalanche (or their EIP-155 chain IDs).
     intents: [GAS_PRICE_GENERAL]
     params:
       query:
         required:
-          - name: network
+          - name: chain
             type: string
             intents: ["*"]
             description: >-
-              The blockchain network the question asks about, lower case. One of:
-              ethereum, base, polygon, arbitrum, optimism, bsc, avalanche. Common aliases (eth,
-              matic, arb, op, bnb, avax, mainnet) are accepted.
+              Blockchain network name or EIP-155 chain ID: ethereum (1), base
+              (8453), polygon (137), arbitrum (42161), optimism (10), bsc (56),
+              or avalanche (43114). Common aliases (eth, matic, arb, op, bnb, avax)
+              are accepted.
 
   - path: /token-supply
     external_path: /v1/token-supply
     method: GET
     description: >-
-      The exact total supply of an ERC-20 token on a named chain, read directly from
-      the token contract's totalSupply() with its real decimals. Correctly resolves
-      the same symbol to DIFFERENT contracts per chain — USDT on ethereum and USDT on
-      polygon are different contracts with different supplies, and this endpoint never
-      confuses them. Use for any question about a token's total or circulating supply.
+      Exact ERC-20 total supply in whole tokens (decimals applied via BigInt)
+      read directly from on-chain totalSupply() keyed by explicit chain and
+      contract address. Supports ethereum, base, polygon, arbitrum, optimism,
+      bsc, and avalanche.
     intents: [TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL]
     params:
       query:
@@ -81,23 +85,26 @@ endpoints:
             type: string
             intents: ["*"]
             description: >-
-              The token: a ticker symbol like USDT, USDC, DAI, WETH, WBTC, LINK, UNI,
-              SHIB or PEPE, or the 0x contract address directly for any other token.
+              Token symbol, full name, or 0x contract address, optionally with
+              its chain (e.g. 'USDC on ethereum', 'ethereum:USDT', '0xA0b8...').
+              Preserve any named chain or contract address verbatim.
         optional:
-          - name: network
+          - name: chain
             type: string
             intents: ["*"]
             description: >-
-              The chain, lower case: ethereum, base, polygon, arbitrum or optimism.
-              Defaults to ethereum.
+              EVM chain name or EIP-155 chain ID: ethereum, base, polygon,
+              arbitrum, optimism, bsc, or avalanche. Defaults to ethereum when
+              omitted from both token and chain.
 
   - path: /token-holders
     external_path: /v1/token-holders
     method: GET
     description: >-
-      The holder count of an ERC-20 token on a named chain. Holder counts are index
-      data, not a chain opcode, so this reads the Blockscout indexer and names it as
-      the source in every answer. Correctly keyed by chain-specific contract address.
+      Distinct holder-address count for an ERC-20 token on a named EVM chain
+      (ethereum, base, polygon, arbitrum, optimism, bsc, avalanche). Reads
+      Blockscout v2 with automatic GeckoTerminal and Ethplorer fallback and
+      cites the exact source URL and observation timestamp.
     intents: [TOKEN_HOLDER_COUNT_GENERAL]
     params:
       query:
@@ -106,15 +113,15 @@ endpoints:
             type: string
             intents: ["*"]
             description: >-
-              The token: a ticker symbol like USDT, USDC, DAI, WETH, WBTC, LINK, UNI,
-              SHIB or PEPE, or the 0x contract address directly for any other token.
-        optional:
-          - name: network
+              ERC-20 contract address (0x...) or token symbol/name (e.g. USDC,
+              USDT, WETH, DAI, LINK, UNI, AAVE, SHIB, PEPE, ARB, OP, AERO, CAKE).
+          - name: chain
             type: string
             intents: ["*"]
             description: >-
-              The chain, lower case: ethereum, base, polygon, arbitrum or optimism.
-              Defaults to ethereum.
+              EVM chain name or EIP-155 chain ID: ethereum (1), base (8453),
+              polygon (137), arbitrum (42161), optimism (10), bsc (56), or
+              avalanche (43114).
 
 errors:
   message_path: error
@@ -131,3 +138,57 @@ semantics:
     - GAS_PRICE_GENERAL
     - TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL
     - TOKEN_HOLDER_COUNT_GENERAL
+
+intent_mapping:
+  VALIDATOR_PERFORMANCE_VERIFY_GENERAL:
+    endpoint: /validator-performance
+    input:
+      validator_index:
+        from: validator_index
+    output:
+      effective_balance:
+        path: effective_balance
+        unit: gwei
+  GAS_PRICE_GENERAL:
+    endpoint: /gas-price
+    input:
+      chain:
+        from: chain
+    output:
+      chain:
+        path: chain
+      gas_price_gwei:
+        path: gas_price_gwei
+        unit: gwei
+      transfer_fee_usd:
+        path: transfer_fee_usd
+        unit: USD
+      as_of:
+        path: as_of
+  TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL:
+    endpoint: /token-supply
+    input:
+      token:
+        from: token
+        how: "Preserve explicit 0x contract address, symbol/name, and any chain context verbatim (e.g. 'USDC on base' or 'ethereum:USDT')."
+    output:
+      total_supply:
+        path: total_supply
+        unit: whole tokens
+  TOKEN_HOLDER_COUNT_GENERAL:
+    endpoint: /token-holders
+    input:
+      token:
+        from: token
+      chain:
+        from: chain
+    output:
+      token:
+        path: token
+      chain:
+        path: chain
+      holders_count:
+        path: holders_count
+        unit: addresses
+      token_symbol:
+        path: token_symbol

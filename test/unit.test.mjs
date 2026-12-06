@@ -1,24 +1,110 @@
-// Offline unit tests — no network. Correctness verification lives in self-test.mjs.
+// Offline unit tests — behavioral checks covering parsing, BigInt scaling,
+// beacon epoch normalization, ABI string decoding, and YAML schema compliance.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { epochOrNull } from "../src/beacon.mjs";
+import { normalizeGasChain, round6 } from "../src/gas.mjs";
+import {
+  normalizeChain,
+  parseTokenAndChain,
+  resolveTokenStatic,
+  scaleTokenUnits,
+  decodeAbiString,
+  TOKENS,
+} from "../src/token.mjs";
+import { evidenceHash } from "../src/rpc.mjs";
 
-test("server module loads and routes shape is sane", async () => {
-  const src = await import("node:fs").then((fs) => fs.readFileSync(new URL("../src/server.mjs", import.meta.url), "utf8"));
-  assert.match(src, /\/v1\/validator-performance/);
-  assert.match(src, /\/v1\/gas-price/);
-  assert.match(src, /status = "ok"/);
-  assert.match(src, /status: "error"/);
+test("beacon epochOrNull maps uint64 max to null and keeps valid epochs", () => {
+  assert.equal(epochOrNull("18446744073709551615"), null);
+  assert.equal(epochOrNull(null), null);
+  assert.equal(epochOrNull("0"), 0);
+  assert.equal(epochOrNull("469939"), 469939);
 });
 
-test("beacon module renders far-future epochs as null", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../src/beacon.mjs", import.meta.url), "utf8");
-  assert.match(src, /FAR_FUTURE/);
-  assert.match(src, /epochOrNull/);
+test("gas chain normalization accepts canonical names, aliases, and EIP-155 IDs", () => {
+  assert.equal(normalizeGasChain("ethereum"), "ethereum");
+  assert.equal(normalizeGasChain("ETH"), "ethereum");
+  assert.equal(normalizeGasChain("1"), "ethereum");
+  assert.equal(normalizeGasChain("eip155:8453"), "base");
+  assert.equal(normalizeGasChain("Polygon PoS"), "polygon");
+  assert.equal(normalizeGasChain("42161"), "arbitrum");
+  assert.equal(normalizeGasChain("OP Mainnet"), "optimism");
+  assert.equal(normalizeGasChain("BNB Smart Chain"), "bsc");
+  assert.equal(normalizeGasChain("43114"), "avalanche");
+  assert.throws(() => normalizeGasChain("solana"), /unsupported chain/);
 });
 
-test("gas module covers the five advertised chains", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../src/gas.mjs", import.meta.url), "utf8");
-  for (const chain of ["ethereum", "base", "polygon", "arbitrum", "optimism"]) {
-    assert.match(src, new RegExp(chain));
+test("parseTokenAndChain extracts chain from colon, 'on', parens, and addresses", () => {
+  assert.deepEqual(parseTokenAndChain("ethereum:USDC", null), { tokenInput: "USDC", chain: "ethereum" });
+  assert.deepEqual(parseTokenAndChain("USDC on base", null), { tokenInput: "USDC", chain: "base" });
+  assert.deepEqual(parseTokenAndChain("USDT (polygon)", null), { tokenInput: "USDT", chain: "polygon" });
+  assert.deepEqual(
+    parseTokenAndChain("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 on Base", null),
+    { tokenInput: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", chain: "base" }
+  );
+  assert.deepEqual(parseTokenAndChain("USD Coin", "arbitrum"), { tokenInput: "USD Coin", chain: "arbitrum" });
+  assert.deepEqual(parseTokenAndChain("USDC", "8453"), { tokenInput: "USDC", chain: "base" });
+});
+
+test("resolveTokenStatic maps symbols, full names, and chain-distinct contracts", () => {
+  const ethUsdt = resolveTokenStatic("USDT", "ethereum");
+  const polyUsdt = resolveTokenStatic("USDT", "polygon");
+  assert.notEqual(ethUsdt.address, polyUsdt.address);
+  assert.equal(resolveTokenStatic("USD Coin", "base").address, TOKENS.base.USDC);
+  assert.equal(resolveTokenStatic("Tether USD", "bsc").address, TOKENS.bsc.USDT);
+  assert.equal(resolveTokenStatic("Wrapped Ether", "ethereum").address, TOKENS.ethereum.WETH);
+  assert.equal(resolveTokenStatic("0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "ethereum").symbol, null);
+  assert.equal(normalizeChain("10"), "optimism");
+});
+
+test("scaleTokenUnits uses exact BigInt math without float precision loss", () => {
+  // 1,000,000,000,000,000 tokens with 18 decimals
+  const raw = 999982324697637123456789012345678n;
+  const scaled = scaleTokenUnits(raw, 18, 4);
+  assert.equal(scaled.str, "999982324697637.1234");
+  assert.equal(scaleTokenUnits(1000000n, 6).str, "1");
+  assert.equal(scaleTokenUnits(1234567n, 6).str, "1.234567");
+  assert.equal(round6(0.00591234), 0.005912);
+});
+
+test("decodeAbiString decodes both standard ABI string and bytes32 symbols", () => {
+  // bytes32 "MKR\0..."
+  const bytes32Hex = "0x4d4b52" + "0".repeat(58);
+  assert.equal(decodeAbiString(bytes32Hex), "MKR");
+  // ABI dynamic string "USDC"
+  const offset = "0".repeat(62) + "20";
+  const len = "0".repeat(62) + "04";
+  const data = "55534443" + "0".repeat(56);
+  assert.equal(decodeAbiString("0x" + offset + len + data), "USDC");
+  assert.equal(decodeAbiString("0x"), null);
+});
+
+test("evidenceHash produces deterministic 64-char lowercase hex SHA-256", () => {
+  const h1 = evidenceHash({ a: 1, b: "x" });
+  const h2 = evidenceHash({ a: 1, b: "x" });
+  assert.equal(h1, h2);
+  assert.match(h1, /^[0-9a-f]{64}$/);
+});
+
+test("miners/plumb.yaml declares all 4 canonical intents, params, and intent_mapping", () => {
+  const y = readFileSync(new URL("../miners/plumb.yaml", import.meta.url), "utf8");
+  for (const needle of [
+    "slug: plumbline",
+    "VALIDATOR_PERFORMANCE_VERIFY_GENERAL",
+    "GAS_PRICE_GENERAL",
+    "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL",
+    "TOKEN_HOLDER_COUNT_GENERAL",
+    "name: validator_index",
+    "name: chain",
+    "name: token",
+    "intent_mapping:",
+    "effective_balance:",
+    "gas_price_gwei:",
+    "total_supply:",
+    "holders_count:",
+    "status_path: signal_status",
+  ]) {
+    assert.ok(y.includes(needle), `YAML missing expected entry: ${needle}`);
   }
 });
