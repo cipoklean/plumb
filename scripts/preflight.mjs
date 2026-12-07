@@ -111,15 +111,17 @@ async function createTransport({ mode, baseUrl, miner }) {
   const purse = await import(pathToFileURL(DEFAULT_PURSE).href);
   return async (intent, params, why) => {
     const res = await purse.ask({ intent, params, why, miner });
-    const raw = res?.answer ?? res?.raw ?? res;
+    const rcpt = res?.receipt || {};
+    const raw = res?.result ?? res?.answer ?? res;
     const parsed = typeof raw === "string" ? safeJson(raw) : raw;
-    const payload = parsed && typeof parsed === "object" ? parsed : { signal_status: "ok", summary: String(raw) };
+    const inner = parsed?.data && typeof parsed.data === "object" ? { ...parsed, ...parsed.data } : parsed;
+    const payload = inner && typeof inner === "object" ? inner : { signal_status: "ok", answer: String(raw) };
     if (!payload.signal_status && !payload.error) payload.signal_status = "ok";
     return {
       data: payload,
-      cost_usd: Number(res?.cost_usd || 0),
-      miner_id: res?.miner_id || miner || "auto",
-      receipt: res?.receipt || res?.tx_hash || null,
+      cost_usd: Number(rcpt.cost_usd ?? res?.cost_usd ?? 0),
+      miner_id: rcpt.miner_id || miner || "auto",
+      receipt: rcpt.receipt_hash || rcpt.signal_hash || null,
       mode: "telegraph",
     };
   };

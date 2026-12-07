@@ -158,11 +158,14 @@ for (const item of runSuite) {
       miner: targetMiner,
       why: `Plumbline Track 01 benchmark (${targetMiner}): ${item.id}`,
     });
-    totalSpent += Number(res?.cost_usd || 0);
-    const raw = typeof res?.answer === "string" ? (() => { try { return JSON.parse(res.answer); } catch { return res; } })() : (res?.answer || res);
-    plumbVal = extractNumeric(raw, item.field) ?? extractNumeric(res, item.field);
+    const rcpt = res?.receipt || {};
+    const cost = Number(rcpt.cost_usd ?? res?.cost_usd ?? 0);
+    totalSpent += cost;
+    const rawObj = res?.result ?? res?.answer ?? res;
+    const raw = typeof rawObj === "string" ? (() => { try { return JSON.parse(rawObj); } catch { return rawObj; } })() : rawObj;
+    plumbVal = extractNumeric(raw, item.field) ?? extractNumeric(raw?.data, item.field) ?? extractNumeric(res, item.field);
     plumbOk = plumbVal != null && item.check(plumbVal, truth.value);
-    plumbReceipt = `${res?.miner_id || targetMiner} / $${res?.cost_usd ?? 0} / ${String(res?.receipt || res?.tx_hash || "-").slice(0, 16)}`;
+    plumbReceipt = `miner ${rcpt.miner_id || targetMiner} / $${cost} / ep${rcpt.epoch_id ?? "?"} / ${String(rcpt.receipt_hash || rcpt.signal_hash || "-").slice(0, 14)}`;
 
     if (includeMarket) {
       try {
@@ -171,11 +174,14 @@ for (const item of runSuite) {
           params: item.params,
           why: `Plumbline vs market comparison: ${item.id}`,
         });
-        totalSpent += Number(mRes?.cost_usd || 0);
-        const mRaw = typeof mRes?.answer === "string" ? (() => { try { return JSON.parse(mRes.answer); } catch { return mRes; } })() : (mRes?.answer || mRes);
-        const mVal = extractNumeric(mRaw, item.field) ?? extractNumeric(mRes, item.field);
+        const mRcpt = mRes?.receipt || {};
+        const mCost = Number(mRcpt.cost_usd ?? mRes?.cost_usd ?? 0);
+        totalSpent += mCost;
+        const mObj = mRes?.result ?? mRes?.answer ?? mRes;
+        const mRaw = typeof mObj === "string" ? (() => { try { return JSON.parse(mObj); } catch { return mObj; } })() : mObj;
+        const mVal = extractNumeric(mRaw, item.field) ?? extractNumeric(mRaw?.data, item.field) ?? extractNumeric(mRes, item.field);
         const mOk = mVal != null && item.check(mVal, truth.value);
-        marketSummary = `miner ${mRes?.miner_id || "?"}: ${mVal ?? "unparseable"} (${mOk ? "PASS" : "FAIL"})`;
+        marketSummary = `miner ${mRcpt.miner_id || "?"} ($${mCost}, ${mRcpt.duration_ms ?? "?"}ms): ${mVal ?? "unparseable"} (${mOk ? "PASS" : "FAIL"})`;
       } catch (e) {
         marketSummary = `error: ${e.message.slice(0, 60)}`;
       }
