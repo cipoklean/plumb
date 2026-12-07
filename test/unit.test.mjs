@@ -48,6 +48,10 @@ test("parseTokenAndChain extracts chain from colon, 'on', parens, and addresses"
   assert.deepEqual(parseTokenAndChain("USDC", "8453"), { tokenInput: "USDC", chain: "base" });
   assert.throws(() => parseTokenAndChain("USDC on solana", null), /unsupported chain/);
   assert.throws(() => parseTokenAndChain("solana:USDC", null), /unsupported chain/);
+  // a chain word alone is the chain only when the rest is a token we know there
+  assert.deepEqual(parseTokenAndChain("Base USDC", null), { tokenInput: "USDC", chain: "base" });
+  assert.equal(parseTokenAndChain("Polygon (POL / ex-MATIC)", null).chain, "ethereum");
+  assert.equal(resolveTokenStatic(parseTokenAndChain("Polygon (POL / ex-MATIC)", null).tokenInput, "ethereum").address, TOKENS.ethereum.POL);
 });
 
 test("resolveTokenStatic maps symbols, full names, and chain-distinct contracts", () => {

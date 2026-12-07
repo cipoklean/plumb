@@ -61,6 +61,8 @@ export const TOKENS = {
     USDE: "0x4c9EDD5852cd905f086C759E8383e09bff1E68B3",
     PYUSD: "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8",
     CBBTC: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf",
+    POL: "0x455e53CBB86018Ac2B8092FdCd39d8444aFFC3F6",
+    MATIC: "0x7D1AfA7B718fb893dB30A3aBc0Cfc608AaCfeBB0",
   },
   base: {
     USDC: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
@@ -199,7 +201,7 @@ const UNSUPPORTED_CHAINS = new Set([
   "celo", "blast", "sei", "berachain", "hyperliquid", "monad", "unichain",
 ]);
 
-export function parseTokenAndChain(tokenRaw, chainRaw) {
+export function parseTokenRequest(tokenRaw, chainRaw) {
   let raw = String(tokenRaw ?? "").trim();
   let chain = chainRaw != null && String(chainRaw).trim() !== "" ? String(chainRaw).trim() : null;
 
@@ -237,27 +239,38 @@ export function parseTokenAndChain(tokenRaw, chainRaw) {
   if (!chain) {
     const embedded = raw.match(CHAIN_PATTERN);
     if (embedded && raw.length > embedded[0].length + 2) {
-      chain = embedded[1];
-      raw = raw.replace(embedded[0], " ").trim();
+      // "Base USDC" names a chain; "Polygon (POL / ex-MATIC)" names a token. Take the word as the
+      // chain only when what is left is a token we know on that chain.
+      const rest = raw.replace(embedded[0], " ").trim();
+      if (resolveTokenStatic(rest.replace(/^\$/, "").replace(/[?!.,]+$/, "").trim(), normalizeChain(embedded[1]))) {
+        chain = embedded[1];
+        raw = rest;
+      }
     }
   }
 
+  const chainGiven = chain != null;
   const network = normalizeChain(chain || "ethereum");
 
   // Extract 0x address if present anywhere in the string
   const addrMatch = raw.match(/0x[0-9a-fA-F]{40}/);
   if (addrMatch) {
-    return { tokenInput: addrMatch[0], chain: network };
+    return { tokenInput: addrMatch[0], chain: network, chainGiven };
   }
 
   // Strip surrounding noise like "$USDC", "(USDC)", "token", punctuation
   const parenSym = raw.match(/\(([A-Za-z0-9.]{2,12})\)/);
   if (parenSym) {
     const sym = parenSym[1].toUpperCase();
-    if (TOKENS[network]?.[sym]) return { tokenInput: sym, chain: network };
+    if (TOKENS[network]?.[sym]) return { tokenInput: sym, chain: network, chainGiven };
   }
   const cleaned = raw.replace(/^\$/, "").replace(/[?!.,]+$/, "").trim();
-  return { tokenInput: cleaned, chain: network };
+  return { tokenInput: cleaned, chain: network, chainGiven };
+}
+
+export function parseTokenAndChain(tokenRaw, chainRaw) {
+  const { tokenInput, chain } = parseTokenRequest(tokenRaw, chainRaw);
+  return { tokenInput, chain };
 }
 
 export function resolveTokenStatic(tokenInput, chain) {
@@ -326,7 +339,7 @@ async function resolveTokenDynamic(tokenInput, chain) {
         for (const p of body.data || []) {
           const baseId = p?.relationships?.base_token?.data?.id || "";
           const name = (p?.attributes?.name || "").split("/")[0].trim();
-          if (baseId.startsWith(prefix)) {
+          if (baseId.startsWith(prefix) && name.toLowerCase() === query.toLowerCase()) {
             const addr = baseId.slice(prefix.length);
             if (/^0x[0-9a-fA-F]{40}$/.test(addr)) {
               return { address: addr, symbol: name || null, name: null };
@@ -340,8 +353,33 @@ async function resolveTokenDynamic(tokenInput, chain) {
   return null;
 }
 
+async function chainsWithToken(address) {
+  const probe = async (chain) => {
+    try {
+      const sup = await rpcCall(RPCS[chain], "eth_call", [{ to: address, data: "0x18160ddd" }, "latest"], { timeoutMs: 5000 });
+      if (!/^0x[0-9a-fA-F]{64}$/.test(sup.result)) return null;
+      const sym = await rpcCall(RPCS[chain], "eth_call", [{ to: address, data: "0x95d89b41" }, "latest"], { timeoutMs: 5000 }).catch(() => null);
+      return { chain, symbol: decodeAbiString(sym?.result) };
+    } catch {
+      return null;
+    }
+  };
+  return (await Promise.all(Object.keys(RPCS).map(probe))).filter(Boolean);
+}
+
 async function resolveToken(tokenRaw, chainRaw) {
-  const { tokenInput, chain } = parseTokenAndChain(tokenRaw, chainRaw);
+  const { tokenInput, chain, chainGiven } = parseTokenRequest(tokenRaw, chainRaw);
+  if (/^0x[0-9a-fA-F]{40}$/.test(tokenInput) && !chainGiven) {
+    const found = await chainsWithToken(tokenInput);
+    const list = found.map((f) => `${f.chain}${f.symbol ? ` (${f.symbol})` : ""}`).join(", ");
+    if (!found.length) {
+      throw Object.assign(new Error(`no ERC-20 contract at ${tokenInput} on any supported chain (${Object.keys(RPCS).join(", ")})`), { http: 400 });
+    }
+    if (found.some((f) => f.chain === "ethereum")) return { address: tokenInput, symbol: null, chain: "ethereum" };
+    if (found.length === 1) return { address: tokenInput, symbol: null, chain: found[0].chain, chainInferred: true };
+    // The same address can be a different token on each chain. Picking one would be a guess.
+    throw Object.assign(new Error(`${tokenInput} is a token contract on several chains (${list}) and the request names none; name the chain`), { http: 400 });
+  }
   const hit = resolveTokenStatic(tokenInput, chain) || (await resolveTokenDynamic(tokenInput, chain));
   if (!hit) {
     const known = Object.keys(TOKENS[chain] || {});
@@ -394,7 +432,7 @@ export function scaleTokenUnits(rawBigInt, decimals, maxFracDigits = 6) {
 }
 
 export async function tokenSupply(tokenRaw, chainRaw) {
-  const { address, symbol: resolvedSym, chain } = await resolveToken(tokenRaw, chainRaw);
+  const { address, symbol: resolvedSym, chain, chainInferred } = await resolveToken(tokenRaw, chainRaw);
   const endpoints = RPCS[chain];
 
   const [supRes, decRes, symRes, blkRes] = await Promise.all([
@@ -404,6 +442,9 @@ export async function tokenSupply(tokenRaw, chainRaw) {
     rpcCall(endpoints, "eth_blockNumber", [], { timeoutMs: 4000 }).catch(() => null),
   ]);
 
+  if (!/^0x[0-9a-fA-F]{64}$/.test(supRes.result)) {
+    throw Object.assign(new Error(`no ERC-20 totalSupply() at ${address} on ${chain}; check the chain`), { http: 400 });
+  }
   const raw = BigInt(supRes.result);
   const dec = decRes?.result && decRes.result !== "0x" ? Number(BigInt(decRes.result)) : 18;
   const symbol = resolvedSym || decodeAbiString(symRes?.result) || null;
@@ -414,7 +455,7 @@ export async function tokenSupply(tokenRaw, chainRaw) {
   const blkNote = blockNumber != null ? ` at block ${blockNumber}` : "";
 
   const answer = `Total supply of ${label} on ${chain}: ${supplyStr} ${symbol || "tokens"}${blkNote}.`;
-  const reason = `${answer} Read directly via on-chain eth_call totalSupply() on ${chain} (${dec} decimals, exact BigInt scaling, contract ${address}) from ${supRes.endpoint} at ${asOf}. This is the chain-specific on-chain total supply on ${chain} only, not aggregated across other chains.`;
+  const reason = `${answer} Read directly via on-chain eth_call totalSupply() on ${chain} (${dec} decimals, exact BigInt scaling, contract ${address}) from ${supRes.endpoint} at ${asOf}. This is the chain-specific on-chain total supply on ${chain} only, not aggregated across other chains.${chainInferred ? ` The request named no chain; ${chain} is the only supported chain where this address is a token contract.` : ""}`;
 
   return {
     answer,
