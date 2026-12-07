@@ -73,10 +73,13 @@ export async function validatorPerformance(rawId, { chain = "ethereum" } = {}) {
   const withEpoch = epochOrNull(v.withdrawable_epoch);
   const asOf = new Date().toISOString();
 
-  const answer = `Validator ${d.index} on Ethereum mainnet: status ${d.status}, ${v.slashed ? "SLASHED" : "not slashed"}, effective balance ${effectiveGwei} gwei (${effectiveEth} ETH), total balance ${balanceEth} ETH.`;
+  const answer = `Validator ${d.index}: status ${d.status}, ${v.slashed ? "slashed yes" : "slashed no"}, effective balance ${effectiveEth} ETH (${effectiveGwei} gwei).`;
 
-  const credNote = validatorType !== "regular" ? "0x02 compounding/consolidated (up to 2048 ETH)" : `${(wc || "").slice(0, 4)} standard credentials`;
-  const reason = `Activation epoch ${actEpoch ?? "pending"}, exit epoch ${exitEpoch ?? "none"}, ${credNote}, read at slot ${headSlot ?? "head"} from ${endpoint}.`;
+  const credNote =
+    validatorType !== "regular"
+      ? `withdrawal credentials type 0x02 (compounding/consolidated${execAddr ? `, execution address ${execAddr}` : ""})`
+      : `withdrawal credentials type ${(wc || "").slice(0, 4)}${execAddr ? ` (execution address ${execAddr})` : ""}`;
+  const reason = `Validator ${d.index} on Ethereum mainnet: status ${d.status}, ${v.slashed ? "slashed yes" : "slashed no"}, effective balance ${effectiveEth} ETH (${effectiveGwei} gwei), balance ${balanceEth} ETH (${balanceGwei} gwei), activation epoch ${actEpoch ?? "pending"}, exit epoch ${exitEpoch ?? "none"}, ${credNote}, head slot ${headSlot ?? "head"}.`;
 
   return {
     answer,
@@ -86,9 +89,13 @@ export async function validatorPerformance(rawId, { chain = "ethereum" } = {}) {
     slashed: Boolean(v.slashed),
     effective_balance: effectiveGwei,
     effective_balance_eth: effectiveEth,
+    balance_gwei: balanceGwei,
     balance_eth: balanceEth,
     activation_epoch: actEpoch,
     exit_epoch: exitEpoch,
+    withdrawable_epoch: withEpoch,
+    withdrawal_credentials_type: (wc || "").slice(0, 4) || null,
+    withdrawal_address: execAddr,
     validator_type: validatorType,
     head_slot: headSlot,
     as_of: asOf,

@@ -1,0 +1,67 @@
+version: '1'
+kind: miner
+slug: plumbline-chain
+protocol: generic
+name: Plumbline Chain — verified on-chain truth
+description: 'Deterministic chain-verification intelligence read directly from public ground truth with
+  a SHA-256 evidence hash on every answer: Ethereum beacon-chain state for validator effective balance
+  and slashing history (including 0x02 consolidated validators), multi-RPC quorum gas prices with native-token
+  transfer cost across 7 EVM chains, exact BigInt totalSupply() contract reads keyed by chain, and multi-source
+  indexer holder counts (Blockscout + GeckoTerminal + Ethplorer).'
+base_url: https://hermes-node.tail007e79.ts.net:8443
+docs:
+  repository: https://github.com/cipoklean/plumb
+rate_limit_per_sec: 5
+cache_ttl_sec: 0
+circuit_threshold: 5
+circuit_cooldown_seconds: 30
+endpoints:
+- path: /token-supply
+  external_path: /v1/token-supply
+  method: GET
+  description: Exact ERC-20 total supply in whole tokens (decimals applied via BigInt) read directly from
+    on-chain totalSupply() keyed by explicit chain and contract address. Supports ethereum, base, polygon,
+    arbitrum, optimism, bsc, and avalanche.
+  intents:
+  - TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL
+  params:
+    query:
+      required:
+      - name: token
+        type: string
+        intents:
+        - '*'
+        description: Token symbol, full name, or 0x contract address, optionally with its chain (e.g.
+          'USDC on ethereum', 'ethereum:USDT', '0xA0b8...'). Preserve any named chain or contract address
+          verbatim.
+      optional:
+      - name: chain
+        type: string
+        intents:
+        - '*'
+        description: 'EVM chain name or EIP-155 chain ID: ethereum, base, polygon, arbitrum, optimism,
+          bsc, or avalanche. Defaults to ethereum when omitted from both token and chain.'
+errors:
+  message_path: error
+  status_path: signal_status
+  success_values:
+  - ok
+semantics:
+  signal_mapping:
+    label_field: answer
+    confidence_field: confidence
+    reason_field: reason
+  supported_intents:
+  - TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL
+intent_mapping:
+  TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL:
+    endpoint: /token-supply
+    input:
+      token:
+        from: token
+        how: Preserve explicit 0x contract address, symbol/name, and any chain context verbatim (e.g.
+          'USDC on base' or 'ethereum:USDT').
+    output:
+      total_supply:
+        path: total_supply
+        unit: whole tokens
