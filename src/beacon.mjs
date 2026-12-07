@@ -73,56 +73,30 @@ export async function validatorPerformance(rawId, { chain = "ethereum" } = {}) {
   const withEpoch = epochOrNull(v.withdrawable_epoch);
   const asOf = new Date().toISOString();
 
-  const answer = `Validator ${d.index} on Ethereum mainnet: status ${d.status}, ${v.slashed ? "SLASHED" : "not slashed"}, effective balance ${effectiveGwei} gwei (${effectiveEth} ETH), total balance ${balanceGwei} gwei (${balanceEth} ETH).`;
+  const answer = `Validator ${d.index} on Ethereum mainnet: status ${d.status}, ${v.slashed ? "SLASHED" : "not slashed"}, effective balance ${effectiveGwei} gwei (${effectiveEth} ETH), total balance ${balanceEth} ETH.`;
 
-  const parts = [
-    answer,
-    `Activation epoch: ${actEpoch ?? "pending"}; exit epoch: ${exitEpoch ?? "none (not exited)"}; withdrawable epoch: ${withEpoch ?? "none"}.`,
-  ];
-  if (validatorType !== "regular") {
-    parts.push(
-      `Withdrawal credentials are type 0x02 (compounding/consolidated validator, max effective balance up to 2048 ETH` +
-        (execAddr ? `, execution address ${execAddr}` : "") +
-        ")."
-    );
-  } else if (execAddr) {
-    parts.push(`Withdrawal credentials are type 0x01 (standard 32 ETH effective balance cap, execution address ${execAddr}).`);
-  }
-  parts.push(
-    headSlot != null
-      ? `Read directly from beacon state at slot ${headSlot} (epoch ${headEpoch}) via ${url} at ${asOf}.`
-      : `Read directly from beacon state via ${url} at ${asOf}.`
-  );
-  const reason = parts.join(" ");
+  const credNote = validatorType !== "regular" ? "0x02 compounding/consolidated (up to 2048 ETH)" : `${(wc || "").slice(0, 4)} standard credentials`;
+  const reason = `Activation epoch ${actEpoch ?? "pending"}, exit epoch ${exitEpoch ?? "none"}, ${credNote}, read at slot ${headSlot ?? "head"} from ${endpoint}.`;
 
   return {
     answer,
-    reason,
-    summary: reason,
     validator_index: Number(d.index),
-    validator_pubkey: v.pubkey || null,
     chain: "ethereum",
-    network: "ethereum",
     status: d.status,
     slashed: Boolean(v.slashed),
     effective_balance: effectiveGwei,
-    effective_balance_gwei: effectiveGwei,
     effective_balance_eth: effectiveEth,
-    balance_gwei: balanceGwei,
     balance_eth: balanceEth,
     activation_epoch: actEpoch,
     exit_epoch: exitEpoch,
-    withdrawable_epoch: withEpoch,
-    withdrawal_credentials: wc,
-    withdrawal_address: execAddr,
     validator_type: validatorType,
     head_slot: headSlot,
-    head_epoch: headEpoch,
-    ground_truth_source: url,
+    as_of: asOf,
+    source: url,
     evidence_sha256: evidenceHash(json),
     verdict: d.status,
-    as_of: asOf,
     confidence: 1.0,
+    reason,
   };
 }
 

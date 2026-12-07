@@ -455,25 +455,22 @@ export async function tokenSupply(tokenRaw, chainRaw) {
   const blkNote = blockNumber != null ? ` at block ${blockNumber}` : "";
 
   const answer = `Total supply of ${label} on ${chain}: ${supplyStr} ${symbol || "tokens"}${blkNote}.`;
-  const reason = `${answer} Read directly via on-chain eth_call totalSupply() on ${chain} (${dec} decimals, exact BigInt scaling, contract ${address}) from ${supRes.endpoint} at ${asOf}. This is the chain-specific on-chain total supply on ${chain} only, not aggregated across other chains.${chainInferred ? ` The request named no chain; ${chain} is the only supported chain where this address is a token contract.` : ""}`;
+  const reason = `Direct on-chain eth_call totalSupply() on ${chain} (${dec} decimals, BigInt scaling; ${chain} contract only${chainInferred ? `, inferred as the sole supported chain for ${address}` : ""}).`;
 
   return {
     answer,
-    reason,
-    summary: reason,
     token: address,
-    token_symbol: symbol,
-    contract_address: address,
     chain,
-    network: chain,
     total_supply: totalSupplyVal,
+    token_symbol: symbol,
     decimals: dec,
     block_number: blockNumber,
-    ground_truth_source: `direct eth_call totalSupply() on ${chain} via ${supRes.endpoint}`,
+    as_of: asOf,
+    source: supRes.endpoint,
     evidence_sha256: evidenceHash({ chain, address, blockNumber, totalSupplyHex: supRes.result, decimals: dec }),
     verdict: "verified",
-    as_of: asOf,
     confidence: 1.0,
+    reason,
   };
 }
 
@@ -600,27 +597,22 @@ export async function tokenHolders(tokenRaw, chainRaw) {
   }
 
   const tokenSymbol = hit.symbol || resolvedSym || null;
-  const tokenName = hit.name || resolvedName || null;
   const label = tokenSymbol ? `${tokenSymbol} (${address})` : `token ${address}`;
-  const answer = `${label} on ${chain} has ${hit.holders_count} distinct holder addresses (${hit.source}, as of ${hit.as_of}).`;
-  const reason = `${answer} Distinct holder counts are observed from transfer-index state rather than a single EVM opcode, so independent indexers may vary slightly at dust-balance edges.`;
+  const providerName = hit.source.split(" (")[0];
+  const answer = `${label} on ${chain} has ${hit.holders_count} distinct holder addresses (${providerName}, as of ${hit.as_of}).`;
+  const reason = `Transfer-index holder aggregate from ${providerName}; not an EVM opcode.`;
 
   return {
     answer,
-    reason,
-    summary: reason,
     token: address,
     chain,
-    network: chain,
     holders_count: hit.holders_count,
     token_symbol: tokenSymbol,
-    token_name: tokenName,
-    contract_address: address,
+    as_of: hit.as_of,
     source: hit.source,
-    ground_truth_source: hit.source,
     evidence_sha256: evidenceHash(hit.raw),
     verdict: "verified",
-    as_of: hit.as_of,
     confidence: 0.95,
+    reason,
   };
 }

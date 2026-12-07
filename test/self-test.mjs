@@ -92,7 +92,7 @@ for (const c of CASES) {
       let agree = false;
       let note2 = "";
       if (c.chain === "ethereum") {
-        const res = await fetch(`https://api.ethplorer.io/getTokenInfo/${ours.contract_address}?apiKey=freekey`, {
+        const res = await fetch(`https://api.ethplorer.io/getTokenInfo/${ours.token}?apiKey=freekey`, {
           headers: { "user-agent": USER_AGENT },
         });
         const body = await res.json();
@@ -103,7 +103,7 @@ for (const c of CASES) {
         note2 = `ethplorer ${theirs} (ratio ${ratio.toFixed(3)})`;
       } else {
         agree = Number.isFinite(ours.holders_count) && ours.holders_count > 50_000_000;
-        note2 = `source ${ours.ground_truth_source.split(" ")[0]}`;
+        note2 = `source ${(ours.source || "").split(" ")[0]}`;
       }
       log(
         `- holders ${c.token} on ${c.chain} (${c.note}): plumbline ${ours.holders_count} vs ${note2} — ${agree ? "AGREE" : "DISAGREE"}`

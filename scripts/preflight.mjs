@@ -140,8 +140,8 @@ export async function runValidatorPreflight(validatorIndex, opts) {
     ...verdict,
     total_cost_usd: +(vRes.cost_usd + gRes.cost_usd).toFixed(6),
     checks: [
-      { intent: "VALIDATOR_PERFORMANCE_VERIFY_GENERAL", miner_id: vRes.miner_id, cost_usd: vRes.cost_usd, receipt: vRes.receipt, evidence_sha256: vRes.data?.evidence_sha256 || null, source: vRes.data?.ground_truth_source || null, status: vRes.data?.signal_status },
-      { intent: "GAS_PRICE_GENERAL", miner_id: gRes.miner_id, cost_usd: gRes.cost_usd, receipt: gRes.receipt, evidence_sha256: gRes.data?.evidence_sha256 || null, source: gRes.data?.ground_truth_source || null, status: gRes.data?.signal_status },
+      { intent: "VALIDATOR_PERFORMANCE_VERIFY_GENERAL", miner_id: vRes.miner_id, cost_usd: vRes.cost_usd, receipt: vRes.receipt, evidence_sha256: vRes.data?.evidence_sha256 || null, source: vRes.data?.source || vRes.data?.ground_truth_source || null, status: vRes.data?.signal_status },
+      { intent: "GAS_PRICE_GENERAL", miner_id: gRes.miner_id, cost_usd: gRes.cost_usd, receipt: gRes.receipt, evidence_sha256: gRes.data?.evidence_sha256 || null, source: gRes.data?.source || gRes.data?.ground_truth_source || null, status: gRes.data?.signal_status },
     ],
   };
 }
@@ -158,9 +158,9 @@ export async function runTokenPreflight(token, chain, opts) {
     ...verdict,
     total_cost_usd: +(sRes.cost_usd + hRes.cost_usd + gRes.cost_usd).toFixed(6),
     checks: [
-      { intent: "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL", miner_id: sRes.miner_id, cost_usd: sRes.cost_usd, receipt: sRes.receipt, evidence_sha256: sRes.data?.evidence_sha256 || null, source: sRes.data?.ground_truth_source || null, status: sRes.data?.signal_status },
-      { intent: "TOKEN_HOLDER_COUNT_GENERAL", miner_id: hRes.miner_id, cost_usd: hRes.cost_usd, receipt: hRes.receipt, evidence_sha256: hRes.data?.evidence_sha256 || null, source: hRes.data?.ground_truth_source || null, status: hRes.data?.signal_status },
-      { intent: "GAS_PRICE_GENERAL", miner_id: gRes.miner_id, cost_usd: gRes.cost_usd, receipt: gRes.receipt, evidence_sha256: gRes.data?.evidence_sha256 || null, source: gRes.data?.ground_truth_source || null, status: gRes.data?.signal_status },
+      { intent: "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL", miner_id: sRes.miner_id, cost_usd: sRes.cost_usd, receipt: sRes.receipt, evidence_sha256: sRes.data?.evidence_sha256 || null, source: sRes.data?.source || sRes.data?.ground_truth_source || null, status: sRes.data?.signal_status },
+      { intent: "TOKEN_HOLDER_COUNT_GENERAL", miner_id: hRes.miner_id, cost_usd: hRes.cost_usd, receipt: hRes.receipt, evidence_sha256: hRes.data?.evidence_sha256 || null, source: hRes.data?.source || hRes.data?.ground_truth_source || null, status: hRes.data?.signal_status },
+      { intent: "GAS_PRICE_GENERAL", miner_id: gRes.miner_id, cost_usd: gRes.cost_usd, receipt: gRes.receipt, evidence_sha256: gRes.data?.evidence_sha256 || null, source: gRes.data?.source || gRes.data?.ground_truth_source || null, status: gRes.data?.signal_status },
     ],
   };
 }

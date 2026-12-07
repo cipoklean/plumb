@@ -169,41 +169,18 @@ export async function gasPrice(chainRaw) {
 
   const asOf = new Date().toISOString();
   const blockClause = blockNumber != null ? ` at block ${blockNumber}` : "";
-  const answer = `Current gas price on ${meta.label} (${chain}, chain ID ${meta.id}): ${gasGwei} gwei (${medianWei.toString()} wei)${blockClause}.`;
+  const usdClause = transferFeeUsd != null ? `; 21k-gas transfer ~$${transferFeeUsd} USD (${transferNative} ${meta.native})` : "";
+  const answer = `Current gas price on ${meta.label} (${chain}): ${gasGwei} gwei${blockClause}${usdClause}.`;
 
-  const details = [answer];
-  if (baseFeeGwei != null && (baseFeeGwei > 0 || chain !== "bsc")) {
-    details.push(
-      `EIP-1559 fee context: base fee ${baseFeeGwei} gwei` +
-        (priorityFeeGwei != null ? `, median 50th-percentile priority tip ${priorityFeeGwei} gwei` : "") +
-        (maxFeeGwei != null ? `, suggested max fee ${maxFeeGwei} gwei` : "") +
-        "."
-    );
-  } else {
-    details.push(`Legacy gas pricing (${meta.label} has no EIP-1559 burn base fee): ${gasGwei} gwei.`);
-  }
-  if (transferFeeUsd != null) {
-    details.push(
-      `A standard 21,000-gas native transfer costs approximately ${transferNative} ${meta.native} (~$${transferFeeUsd} USD = ${gasGwei} gwei x 21,000 gas x ${meta.native} $${spotUsd} Coinbase spot / 1e9)${
-        meta.l2 ? ", excluding any L1 data/blob posting fee" : ""
-      }.`
-    );
-  } else {
-    details.push(`A standard 21,000-gas native transfer costs approximately ${transferNative} ${meta.native}.`);
-  }
-  details.push(
-    `Verified across ${quorumHits.length} independent public JSON-RPC node(s) (${quorumHits.map((h) => h.endpoint).join(", ")})` +
-      (blockHash ? `, block hash ${blockHash}` : "") +
-      `, observed ${asOf}. This is the live on-chain transaction fee level (not the ${meta.native} token price) and changes block to block.`
-  );
-  const reason = details.join(" ");
+  const feeNote =
+    baseFeeGwei != null && (baseFeeGwei > 0 || chain !== "bsc")
+      ? `Base fee ${baseFeeGwei} gwei, priority ${priorityFeeGwei ?? 0} gwei.`
+      : `Legacy gas pricing (no EIP-1559 burn base fee).`;
+  const reason = `${feeNote} Verified across ${quorumHits.length} RPC node(s)${meta.l2 ? "; excludes L1 data fee" : ""}. Live transaction fee level, not token price.`;
 
   return {
     answer,
-    reason,
-    summary: reason,
     chain,
-    network: chain,
     chain_id: meta.id,
     gas_price_gwei: gasGwei,
     gas_price_wei: medianWei.toString(),
@@ -211,17 +188,16 @@ export async function gasPrice(chainRaw) {
     priority_fee_gwei: priorityFeeGwei,
     max_fee_gwei: maxFeeGwei,
     block_number: blockNumber,
-    block_hash: blockHash,
     transfer_fee_native: transferNative,
     transfer_fee_usd: transferFeeUsd,
     native_token: meta.native,
-    native_token_usd: spotUsd,
     as_of: asOf,
     sources_agreed: quorumHits.length,
-    ground_truth_source: quorumHits.map((h) => h.endpoint).join(", "),
+    source: quorumHits.map((h) => h.endpoint).join(", "),
     evidence_sha256: evidenceHash({ chain, blockNumber, blockHash, quorum: quorumHits }),
     verdict: "gas_price",
     confidence: 1.0,
+    reason,
   };
 }
 
