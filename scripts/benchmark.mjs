@@ -121,7 +121,12 @@ const args = process.argv.slice(2);
 const mode = args.includes("--telegraph") ? "telegraph" : "direct";
 const includeMarket = args.includes("--vs-market");
 const writeOut = args.includes("--write");
+const activeOnly = args.includes("--active-only");
+const minerIdx = args.indexOf("--miner");
+const targetMiner = minerIdx !== -1 && args[minerIdx + 1] ? args[minerIdx + 1] : "plumbline-chain";
 const baseUrl = DEFAULT_BASE;
+const activeIntents = new Set(["VALIDATOR_PERFORMANCE_VERIFY_GENERAL", "GAS_PRICE_GENERAL", "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL"]);
+const runSuite = activeOnly ? SUITE.filter((s) => activeIntents.has(s.intent)) : SUITE;
 
 let purse = null;
 if (mode === "telegraph") {
@@ -132,7 +137,7 @@ if (mode === "telegraph") {
 const rows = [];
 let totalSpent = 0;
 
-for (const item of SUITE) {
+for (const item of runSuite) {
   const truth = await item.groundTruth();
   let plumbVal = null;
   let plumbReceipt = "-";
@@ -150,14 +155,14 @@ for (const item of SUITE) {
     const res = await purse.ask({
       intent: item.intent,
       params: item.params,
-      miner: "plumbline",
-      why: `Plumbline Track 01 benchmark: ${item.id}`,
+      miner: targetMiner,
+      why: `Plumbline Track 01 benchmark (${targetMiner}): ${item.id}`,
     });
     totalSpent += Number(res?.cost_usd || 0);
     const raw = typeof res?.answer === "string" ? (() => { try { return JSON.parse(res.answer); } catch { return res; } })() : (res?.answer || res);
     plumbVal = extractNumeric(raw, item.field) ?? extractNumeric(res, item.field);
     plumbOk = plumbVal != null && item.check(plumbVal, truth.value);
-    plumbReceipt = `${res?.miner_id || "6352"} / $${res?.cost_usd ?? 0} / ${String(res?.receipt || res?.tx_hash || "-").slice(0, 14)}`;
+    plumbReceipt = `${res?.miner_id || targetMiner} / $${res?.cost_usd ?? 0} / ${String(res?.receipt || res?.tx_hash || "-").slice(0, 16)}`;
 
     if (includeMarket) {
       try {
