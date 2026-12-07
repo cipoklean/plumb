@@ -17,9 +17,18 @@ const ETH_ALIASES = new Set(["", "ethereum", "eth", "mainnet", "ethereum mainnet
 const GWEI_PER_ETH = 1e9;
 const FAR_FUTURE = 2n ** 64n - 1n;
 
+export function normalizeValidatorId(rawId) {
+  const s = String(rawId ?? "").trim().replace(/^#/, "");
+  if (/^\d+$/.test(s) || /^0x[0-9a-fA-F]{96}$/.test(s)) return s;
+  // The node's request builder has sent an index as 1.731581e+06. That is still index 1731581.
+  const n = Number(s);
+  if (s !== "" && Number.isInteger(n) && n >= 0 && n <= 1e10) return String(n);
+  return null;
+}
+
 export async function validatorPerformance(rawId, { chain = "ethereum" } = {}) {
-  const id = String(rawId ?? "").trim().replace(/^#/, "");
-  if (!/^\d+$/.test(id) && !/^0x[0-9a-fA-F]{96}$/.test(id)) {
+  const id = normalizeValidatorId(rawId);
+  if (id === null) {
     const err = new Error(`validator_index must be a non-negative integer or 0x pubkey, got: ${rawId}`);
     err.http = 400;
     throw err;

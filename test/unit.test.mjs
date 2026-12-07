@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { epochOrNull } from "../src/beacon.mjs";
+import { epochOrNull, normalizeValidatorId } from "../src/beacon.mjs";
 import { normalizeGasChain, round6 } from "../src/gas.mjs";
 import {
   normalizeChain,
@@ -141,4 +141,15 @@ test("preflight decision policy: PASS healthy/0x02, REJECT slashed/zero/concentr
     decideToken({ supply: { signal_status: "error", error: "unsupported chain" }, holders: { signal_status: "error" } }).decision,
     "HOLD"
   );
+});
+
+test("validator id: plain, float and exponent forms of an integer are accepted; anything else is refused", () => {
+  assert.equal(normalizeValidatorId("1731581"), "1731581");
+  assert.equal(normalizeValidatorId("1.731581e+06"), "1731581");
+  assert.equal(normalizeValidatorId("206.0"), "206");
+  assert.equal(normalizeValidatorId("#42"), "42");
+  assert.equal(normalizeValidatorId("1.5"), null);
+  assert.equal(normalizeValidatorId("-3"), null);
+  assert.equal(normalizeValidatorId("abc"), null);
+  assert.equal(normalizeValidatorId(""), null);
 });
