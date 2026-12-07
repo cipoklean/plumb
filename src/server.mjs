@@ -19,7 +19,7 @@ const stats = {
   recent_errors: [],
 };
 
-const CHAIN_NL_RE = /\b(ethereum\s+mainnet|ethereum|eth|mainnet|base\s+mainnet|base|polygon\s+pos|polygon\s+mainnet|polygon|matic|arbitrum\s+one|arbitrum|arb|op\s+mainnet|optimism\s+mainnet|optimism|op|bnb\s+smart\s+chain|binance\s+smart\s+chain|bnb\s+chain|bsc|bnb|avalanche\s+c-chain|avalanche|avax)\b/i;
+const CHAIN_NL_RE = /\b(ethereum\s+sepolia|base\s+sepolia|base-sepolia|sepolia|ethereum\s+mainnet|ethereum|eth|mainnet|base\s+mainnet|base|polygon\s+pos|polygon\s+mainnet|polygon|matic|arbitrum\s+one|arbitrum|arb|op\s+mainnet|optimism\s+mainnet|optimism|op|bnb\s+smart\s+chain|binance\s+smart\s+chain|bnb\s+chain|bsc|bnb|avalanche\s+c-chain|avalanche|avax|linea\s+mainnet|linea|scroll\s+mainnet|scroll|gnosis\s+chain|gnosis|xdai|zksync\s+era|zksync|celo|mantle|sonic)\b/i;
 
 function extractChainFromQuery(rawq) {
   const m = String(rawq || "").match(CHAIN_NL_RE);

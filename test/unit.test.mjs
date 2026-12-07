@@ -33,6 +33,14 @@ test("gas chain normalization accepts canonical names, aliases, and EIP-155 IDs"
   assert.equal(normalizeGasChain("OP Mainnet"), "optimism");
   assert.equal(normalizeGasChain("BNB Smart Chain"), "bsc");
   assert.equal(normalizeGasChain("43114"), "avalanche");
+  assert.equal(normalizeGasChain("linea"), "linea");
+  assert.equal(normalizeGasChain("59144"), "linea");
+  assert.equal(normalizeGasChain("scroll"), "scroll");
+  assert.equal(normalizeGasChain("gnosis"), "gnosis");
+  assert.equal(normalizeGasChain("zksync era"), "zksync");
+  assert.equal(normalizeGasChain("celo"), "celo");
+  assert.equal(normalizeGasChain("mantle"), "mantle");
+  assert.equal(normalizeGasChain("sonic"), "sonic");
   assert.throws(() => normalizeGasChain("solana"), /unsupported chain/);
 });
 

@@ -12,6 +12,15 @@ export const GAS_CHAINS = {
   optimism: ["https://optimism-rpc.publicnode.com", "https://mainnet.optimism.io"],
   bsc: ["https://bsc-rpc.publicnode.com", "https://bsc-dataseed.binance.org"],
   avalanche: ["https://avalanche-c-chain-rpc.publicnode.com", "https://api.avax.network/ext/bc/C/rpc"],
+  linea: ["https://linea-rpc.publicnode.com", "https://rpc.linea.build"],
+  scroll: ["https://scroll-rpc.publicnode.com", "https://rpc.scroll.io"],
+  gnosis: ["https://gnosis-rpc.publicnode.com", "https://rpc.gnosischain.com"],
+  zksync: ["https://mainnet.era.zksync.io"],
+  celo: ["https://forno.celo.org"],
+  mantle: ["https://mantle-rpc.publicnode.com", "https://rpc.mantle.xyz"],
+  sonic: ["https://sonic-rpc.publicnode.com", "https://rpc.soniclabs.com"],
+  sepolia: ["https://ethereum-sepolia-rpc.publicnode.com"],
+  "base-sepolia": ["https://base-sepolia-rpc.publicnode.com"],
 };
 
 const CHAIN_META = {
@@ -22,6 +31,15 @@ const CHAIN_META = {
   optimism: { id: 10, native: "ETH", l2: true, label: "Optimism" },
   bsc: { id: 56, native: "BNB", l2: false, label: "BNB Smart Chain" },
   avalanche: { id: 43114, native: "AVAX", l2: false, label: "Avalanche C-Chain" },
+  linea: { id: 59144, native: "ETH", l2: true, label: "Linea" },
+  scroll: { id: 534352, native: "ETH", l2: true, label: "Scroll" },
+  gnosis: { id: 100, native: "DAI", l2: false, label: "Gnosis Chain" },
+  zksync: { id: 324, native: "ETH", l2: true, label: "zkSync Era" },
+  celo: { id: 42220, native: "CELO", l2: false, label: "Celo" },
+  mantle: { id: 5000, native: "MNT", l2: true, label: "Mantle" },
+  sonic: { id: 146, native: "S", l2: false, label: "Sonic" },
+  sepolia: { id: 11155111, native: "ETH", l2: false, label: "Ethereum Sepolia" },
+  "base-sepolia": { id: 84532, native: "ETH", l2: true, label: "Base Sepolia" },
 };
 
 const CHAIN_ALIASES = {
@@ -52,6 +70,26 @@ const CHAIN_ALIASES = {
   avax: "avalanche",
   "avalanche c-chain": "avalanche",
   "43114": "avalanche",
+  "linea mainnet": "linea",
+  "59144": "linea",
+  "scroll mainnet": "scroll",
+  "534352": "scroll",
+  "gnosis chain": "gnosis",
+  xdai: "gnosis",
+  "100": "gnosis",
+  "zksync era": "zksync",
+  "zksync mainnet": "zksync",
+  "324": "zksync",
+  "celo mainnet": "celo",
+  "42220": "celo",
+  "mantle mainnet": "mantle",
+  "5000": "mantle",
+  "sonic mainnet": "sonic",
+  "146": "sonic",
+  "ethereum sepolia": "sepolia",
+  "11155111": "sepolia",
+  "base sepolia": "base-sepolia",
+  "84532": "base-sepolia",
 };
 
 const WEI_PER_GWEI = 1e9;
@@ -97,9 +135,9 @@ export async function gasPrice(chainRaw) {
   const meta = CHAIN_META[chain];
 
   const [quorumHits, blockRes, feeRes, spotUsd] = await Promise.all([
-    rpcQuorum(endpoints, "eth_gasPrice", [], { timeoutMs: 6000, maxPeers: 2 }),
-    rpcCall(endpoints, "eth_getBlockByNumber", ["latest", false], { timeoutMs: 4500 }).catch(() => null),
-    rpcCall(endpoints, "eth_feeHistory", ["0x4", "latest", [50]], { timeoutMs: 4500 }).catch(() => null),
+    rpcQuorum(endpoints, "eth_gasPrice", [], { timeoutMs: 3000, maxPeers: 2 }),
+    rpcCall(endpoints, "eth_getBlockByNumber", ["latest", false], { timeoutMs: 3000 }).catch(() => null),
+    rpcCall(endpoints, "eth_feeHistory", ["0x4", "latest", [50]], { timeoutMs: 3000 }).catch(() => null),
     nativeSpotUsd(meta.native),
   ]);
 
