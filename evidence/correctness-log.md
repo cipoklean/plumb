@@ -147,3 +147,93 @@ required: `git clone <repo> && cd plumb && npm run selftest`.
 
 **Result: 12/12 answers verified against independent ground truth.**
 
+
+## Plumbline correctness self-test — 2026-12-07T12:15:01.788Z
+
+- validator 1 (control — active genesis validator): plumbline eff 32000000000 gwei (32 ETH) / active_ongoing / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- validator 206 (consolidated 0x02 validator >32 ETH (bounties#252)): plumbline eff 314000000000 gwei (314 ETH) / active_ongoing / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- validator 1731581 (slashed zero-balance validator (probe evidence)): plumbline eff 0 gwei (0 ETH) / withdrawal_done / slashed=true — lodestar AGREE (drift 0.000000 ETH)
+- validator 1000000 (high index validator): plumbline eff 0 gwei (0 ETH) / withdrawal_done / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- gas ethereum (Ethereum mainnet): plumbline 0.181726 gwei ($0.005623 transfer) vs https://rpc.mevblocker.io 0.181726 gwei — AGREE
+- gas base (Base L2): plumbline 0.011698 gwei ($0.000362 transfer) vs https://mainnet.base.org 0.011696 gwei — AGREE
+- gas polygon (Polygon PoS): plumbline 273.251334 gwei ($0.000351 transfer) vs https://polygon.drpc.org 272.485906 gwei — AGREE
+- supply USDT on ethereum (Ethereum USDT): plumbline 80281676136.94473 vs https://rpc.mevblocker.io 80281676136.94 — AGREE
+- supply USDT on polygon (Polygon USDT (chain-isolated, bounties#253)): plumbline 752253888.384474 vs https://polygon.drpc.org 752253888.38 — AGREE
+- supply USDC on base (Base USDC): plumbline 4176130352.282648 vs https://mainnet.base.org 4176130352.28 — AGREE
+- holders USDC on ethereum (Ethereum USDC (Blockscout vs Ethplorer)): plumbline 9628022 vs ethplorer 9235588 (ratio 1.042) — AGREE
+- holders USDT on bsc (BSC USDT (GeckoTerminal sanity >50M)): plumbline 85876916 vs source GeckoTerminal — AGREE
+
+**Result: 12/12 answers verified against independent ground truth.**
+
+
+## Plumbline correctness self-test — 2026-12-07T16:15:01.968Z
+
+- validator 1 (control — active genesis validator): plumbline eff 32000000000 gwei (32 ETH) / active_ongoing / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- validator 206 (consolidated 0x02 validator >32 ETH (bounties#252)): plumbline eff 314000000000 gwei (314 ETH) / active_ongoing / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- validator 1731581 (slashed zero-balance validator (probe evidence)): plumbline eff 0 gwei (0 ETH) / withdrawal_done / slashed=true — lodestar AGREE (drift 0.000000 ETH)
+- validator 1000000 (high index validator): plumbline eff 0 gwei (0 ETH) / withdrawal_done / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- gas ethereum (Ethereum mainnet): plumbline 2.201074 gwei ($0.067856 transfer) vs https://rpc.mevblocker.io 2.201074 gwei — AGREE
+- gas base (Base L2): plumbline 0.006563 gwei ($0.000202 transfer) vs https://mainnet.base.org 0.006559 gwei — AGREE
+- gas polygon (Polygon PoS): plumbline 272.127907 gwei ($0.000348 transfer) vs https://polygon.drpc.org 272.127907 gwei — AGREE
+- supply USDT on ethereum (Ethereum USDT): plumbline 80281676136.94473 vs https://rpc.mevblocker.io 80281676136.94 — AGREE
+- supply USDT on polygon (Polygon USDT (chain-isolated, bounties#253)): plumbline 748599786.333542 vs https://polygon.drpc.org 748599786.33 — AGREE
+- supply USDC on base (Base USDC): plumbline 4186129604.087606 vs https://mainnet.base.org 4186129604.09 — AGREE
+- holders USDC on ethereum (Ethereum USDC (Blockscout vs Ethplorer)): plumbline 9628753 vs ethplorer 9236504 (ratio 1.042) — AGREE
+- holders USDT on bsc (BSC USDT (GeckoTerminal sanity >50M)): plumbline 85932799 vs source GeckoTerminal — AGREE
+
+**Result: 12/12 answers verified against independent ground truth.**
+
+
+## Plumbline correctness self-test — 2026-12-07T20:15:01.451Z
+
+- validator 1 (control — active genesis validator): plumbline eff 32000000000 gwei (32 ETH) / active_ongoing / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- validator 206 (consolidated 0x02 validator >32 ETH (bounties#252)): plumbline eff 314000000000 gwei (314 ETH) / active_ongoing / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- validator 1731581 (slashed zero-balance validator (probe evidence)): plumbline eff 0 gwei (0 ETH) / withdrawal_done / slashed=true — lodestar AGREE (drift 0.000000 ETH)
+- validator 1000000 (high index validator): plumbline eff 0 gwei (0 ETH) / withdrawal_done / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- gas ethereum (Ethereum mainnet): plumbline 0.189955 gwei ($0.005806 transfer) vs https://rpc.mevblocker.io 0.189955 gwei — AGREE
+- gas base (Base L2): plumbline 0.006 gwei ($0.000183 transfer) vs https://mainnet.base.org 0.006000 gwei — AGREE
+- gas polygon (Polygon PoS): plumbline 275 gwei ($0.000352 transfer) vs https://polygon.drpc.org 275.000000 gwei — AGREE
+- supply USDT on ethereum (Ethereum USDT): plumbline 80281603379.93002 vs https://rpc.mevblocker.io 80281603379.93 — AGREE
+- supply USDT on polygon (Polygon USDT (chain-isolated, bounties#253)): plumbline 747209619.821572 vs https://polygon.drpc.org 747209619.82 — AGREE
+- supply USDC on base (Base USDC): plumbline 4156791382.381681 vs https://mainnet.base.org 4156791382.38 — AGREE
+- holders USDC on ethereum (Ethereum USDC (Blockscout vs Ethplorer)): plumbline 9626344 vs ethplorer 9234910 (ratio 1.042) — AGREE
+- holders USDT on bsc (BSC USDT (GeckoTerminal sanity >50M)): plumbline 85960385 vs source GeckoTerminal — AGREE
+
+**Result: 12/12 answers verified against independent ground truth.**
+
+
+## Plumbline correctness self-test — 2026-12-08T00:15:01.535Z
+
+- validator 1 (control — active genesis validator): plumbline eff 32000000000 gwei (32 ETH) / active_ongoing / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- validator 206 (consolidated 0x02 validator >32 ETH (bounties#252)): plumbline eff 314000000000 gwei (314 ETH) / active_ongoing / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- validator 1731581 (slashed zero-balance validator (probe evidence)): plumbline eff 0 gwei (0 ETH) / withdrawal_done / slashed=true — lodestar AGREE (drift 0.000000 ETH)
+- validator 1000000 (high index validator): plumbline eff 0 gwei (0 ETH) / withdrawal_done / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- gas ethereum (Ethereum mainnet): plumbline 0.190672 gwei ($0.005786 transfer) vs https://rpc.mevblocker.io 0.190672 gwei — AGREE
+- gas base (Base L2): plumbline 0.006 gwei ($0.000182 transfer) vs https://mainnet.base.org 0.006000 gwei — AGREE
+- gas polygon (Polygon PoS): plumbline 275 gwei ($0.000351 transfer) vs https://polygon.drpc.org 275.000000 gwei — AGREE
+- supply USDT on ethereum (Ethereum USDT): plumbline 80281603379.93002 vs https://rpc.mevblocker.io 80281603379.93 — AGREE
+- supply USDT on polygon (Polygon USDT (chain-isolated, bounties#253)): plumbline 748847017.835144 vs https://polygon.drpc.org 748847017.84 — AGREE
+- supply USDC on base (Base USDC): plumbline 4132914725.815246 vs https://mainnet.base.org 4132914725.82 — AGREE
+- holders USDC on ethereum (Ethereum USDC (Blockscout vs Ethplorer)): plumbline 9616936 vs ethplorer 9225726 (ratio 1.042) — AGREE
+- holders USDT on bsc (BSC USDT (GeckoTerminal sanity >50M)): plumbline 85972910 vs source GeckoTerminal — AGREE
+
+**Result: 12/12 answers verified against independent ground truth.**
+
+
+## Plumbline correctness self-test — 2026-12-08T04:15:01.937Z
+
+- validator 1 (control — active genesis validator): plumbline eff 32000000000 gwei (32 ETH) / active_ongoing / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- validator 206 (consolidated 0x02 validator >32 ETH (bounties#252)): plumbline eff 314000000000 gwei (314 ETH) / active_ongoing / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- validator 1731581 (slashed zero-balance validator (probe evidence)): plumbline eff 0 gwei (0 ETH) / withdrawal_done / slashed=true — lodestar AGREE (drift 0.000000 ETH)
+- validator 1000000 (high index validator): plumbline eff 0 gwei (0 ETH) / withdrawal_done / slashed=false — lodestar AGREE (drift 0.000000 ETH)
+- gas ethereum (Ethereum mainnet): plumbline 0.176126 gwei ($0.005324 transfer) vs https://rpc.mevblocker.io 0.176126 gwei — AGREE
+- gas base (Base L2): plumbline 0.006 gwei ($0.000181 transfer) vs https://mainnet.base.org 0.006000 gwei — AGREE
+- gas polygon (Polygon PoS): plumbline 275 gwei ($0.000349 transfer) vs https://polygon.drpc.org 275.000000 gwei — AGREE
+- supply USDT on ethereum (Ethereum USDT): plumbline 80281603379.93002 vs https://rpc.mevblocker.io 80281603379.93 — AGREE
+- supply USDT on polygon (Polygon USDT (chain-isolated, bounties#253)): plumbline 747877278.503708 vs https://polygon.drpc.org 747877278.50 — AGREE
+- supply USDC on base (Base USDC): plumbline 4113969798.121694 vs https://mainnet.base.org 4113969798.12 — AGREE
+- holders USDC on ethereum (Ethereum USDC (Blockscout vs Ethplorer)): plumbline 9601257 vs ethplorer 9210035 (ratio 1.042) — AGREE
+- holders USDT on bsc (BSC USDT (GeckoTerminal sanity >50M)): plumbline 85978896 vs source GeckoTerminal — AGREE
+
+**Result: 12/12 answers verified against independent ground truth.**
+

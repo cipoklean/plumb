@@ -111,13 +111,14 @@ node scripts/benchmark.mjs --telegraph --active-only --vs-market --write --miner
   - Registration tx: `0x0062d5b4e5df9c8cdd984ee19d64b3838bd3a9739a7842678b055960e1561491` (Sepolia block `12287526`)
   - 3-intent expansion (`updateMiner`) tx: `0xd16bf5254de3cad263da6306662d1e93d0bd772ed085a620d4ce75cb6021fd47` (Sepolia block `12287598`)
   - Node status: `activation_status: "active"`, `routable: true` on all 3 intents, `warnings: None`
+  - Post-registration validation: `GAS_PRICE_GENERAL` and `TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL` **approved** (3/5 each); `VALIDATOR_PERFORMANCE_VERIFY_GENERAL` graded 2/5 on its first attempt yet remains `routable` (validation of a live miner's update is advisory only — the paid epoch-137 scoreboard below shows 4/4 correct live answers, including both validator cases)
 - **Zero npm dependencies:** standard-library Node.js 20+ (`node:http`, `node:crypto`, `fetch`, `node:test`).
 - **Compact non-truncated responses (<950 chars):** scored fields appear at chars 170–244 so every answer fits completely inside MiniCheck's 512-token scoring window.
 - **Test & sustained reliability counts:**
   - `npm test`: **10/10** offline behavioral unit tests pass
   - `npm run evalsim`: **28/28** live endpoint cases pass across 7+ chains (plus 9/9 additional gas chains live-tested)
   - Static ERC-20 registry on-chain verification: **55/55** contracts verified live
-  - 4-hourly cron (`evidence/correctness-log.md`): **83/84 (98.8%)** verified across 7 independent timestamped runs (Dec 6–7)
+  - 4-hourly cron (`evidence/correctness-log.md`): **148/149 (99.3%)** verified across 13 independent timestamped runs (Dec 5–8)
 
 ## Repository Structure
 
