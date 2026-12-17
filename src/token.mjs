@@ -8,7 +8,8 @@
 //    all 7 chains (including BSC & Avalanche) and Ethplorer fallback on Ethereum,
 //    naming the exact source URL and timestamp in every answer.
 
-import { rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
+import { requestSignal, rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
+import { oneScope, assertNoMalformedAddresses } from "./scope.mjs";
 
 export const RPCS = {
   ethereum: ["https://ethereum-rpc.publicnode.com", "https://rpc.mevblocker.io", "https://eth.drpc.org"],
@@ -310,58 +311,63 @@ export function assertSingleChainScope(raw) {
 
 export function parseTokenRequest(tokenRaw, chainRaw) {
   let raw = String(tokenRaw ?? "").trim();
-  let chain = chainRaw != null && String(chainRaw).trim() !== "" ? String(chainRaw).trim() : null;
+  const paramChain = chainRaw != null && String(chainRaw).trim() !== "" ? String(chainRaw).trim() : null;
 
   // This endpoint verifies one explicit (chain, contract) pair at a time; it
   // must never silently sum bridged or multi-chain supplies.
   assertSingleChainScope(raw);
 
-  // Handle "chain:token" or "chain/token" (e.g. "ethereum:USDC", "base:0x8335...")
+  // H-03: malformed 0x tokens are rejected BEFORE extraction — never silently
+  // truncated into a different contract address.
+  assertNoMalformedAddresses(raw);
+
+  // Collect EVERY explicit scope mention — "chain:token", "token on chain",
+  // "token (chain)", an embedded chain word — plus the explicit chain
+  // parameter. They must all canonicalize to ONE chain; any conflict is a
+  // hard 400, never a silent precedence pick.
+  const scopeValues = [];
+  if (paramChain) scopeValues.push(paramChain);
+
+  // "chain:token" or "chain/token" (e.g. "ethereum:USDC", "base:0x8335...")
   const colon = raw.match(/^([a-zA-Z0-9_-]+)[:/](.+)$/);
   if (colon) {
     const maybeChain = colon[1].toLowerCase();
     if (RPCS[maybeChain] || CHAIN_ALIASES[maybeChain] || UNSUPPORTED_CHAINS.has(maybeChain)) {
-      if (!chain) chain = maybeChain;
+      scopeValues.push(maybeChain);
       raw = colon[2].trim();
     }
   }
 
-  // Handle "token on <chain>" or "token (<chain>)" — refuse unsupported chains explicitly
-  if (!chain) {
-    const onMatch = raw.match(/\bon\s+([a-zA-Z0-9\s-]+?)(?:[.,?)]|$)/i);
-    if (onMatch) {
-      const candidate = onMatch[1].trim().toLowerCase();
-      if (RPCS[candidate] || CHAIN_ALIASES[candidate] || UNSUPPORTED_CHAINS.has(candidate)) {
-        chain = candidate;
-        raw = raw.replace(onMatch[0], " ").trim();
-      }
+  // Every "token on <chain>" / "in <chain>" phrase — collect all of them.
+  for (const onMatch of raw.matchAll(/\b(?:on|in)\s+([a-zA-Z0-9][a-zA-Z0-9\s-]*?)(?:\s*?[.,?)]|\s+and\b|\s*$)/gi)) {
+    const candidate = onMatch[1].trim().toLowerCase();
+    if (RPCS[candidate] || CHAIN_ALIASES[candidate] || UNSUPPORTED_CHAINS.has(candidate)) {
+      scopeValues.push(candidate);
+      raw = raw.replace(onMatch[0], " ").trim();
     }
   }
-  if (!chain) {
-    const paren = raw.match(/\(([^)]+)\)/);
-    if (paren) {
-      const candidate = paren[1].trim().toLowerCase();
-      if (RPCS[candidate] || CHAIN_ALIASES[candidate] || UNSUPPORTED_CHAINS.has(candidate)) {
-        chain = candidate;
-        raw = raw.replace(paren[0], " ").trim();
-      }
+  // Parenthetical scopes ("USDC (base)").
+  for (const paren of raw.matchAll(/\(([^)]+)\)/g)) {
+    const candidate = paren[1].trim().toLowerCase();
+    if (RPCS[candidate] || CHAIN_ALIASES[candidate] || UNSUPPORTED_CHAINS.has(candidate)) {
+      scopeValues.push(candidate);
+      raw = raw.replace(paren[0], " ").trim();
     }
   }
-  if (!chain) {
-    const embedded = raw.match(CHAIN_PATTERN);
-    if (embedded && raw.length > embedded[0].length + 2) {
-      // "Base USDC" names a chain; "Polygon (POL / ex-MATIC)" names a token. Take the word as the
-      // chain only when what is left is a token we know on that chain.
-      const rest = raw.replace(embedded[0], " ").trim();
-      if (resolveTokenStatic(rest.replace(/^\$/, "").replace(/[?!.,]+$/, "").trim(), normalizeChain(embedded[1]))) {
-        chain = embedded[1];
-        raw = rest;
-      }
+  // An embedded chain word counts only when what remains is a token we know
+  // on that chain ("Base USDC" yes; "Polygon (POL / ex-MATIC)" no).
+  const embedded = raw.match(CHAIN_PATTERN);
+  if (embedded && raw.length > embedded[0].length + 2) {
+    const rest = raw.replace(embedded[0], " ").trim();
+    if (resolveTokenStatic(rest.replace(/^\$/, "").replace(/[?!.,]+$/, "").trim(), normalizeChain(embedded[1]))) {
+      scopeValues.push(embedded[1]);
+      raw = rest;
     }
   }
 
-  const chainGiven = chain != null;
-  const network = normalizeChain(chain || "ethereum");
+  const scoped = oneScope(scopeValues, normalizeChain);
+  const chainGiven = scoped != null;
+  const network = scoped || "ethereum";
 
   // Extract 0x address if present anywhere in the string
   const addrMatch = raw.match(/0x[0-9a-fA-F]{40}/);
@@ -407,13 +413,10 @@ export async function resolveTokenDynamic(tokenInput, chain) {
   const bsBase = BLOCKSCOUT[chain];
   if (bsBase) {
     try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 6000);
       const res = await fetch(`${bsBase}/api/v2/tokens?q=${encodeURIComponent(query)}`, {
-        signal: ctrl.signal,
+        signal: requestSignal(6000),
         headers: { accept: "application/json", "user-agent": USER_AGENT },
       });
-      clearTimeout(t);
       if (res.ok) {
         const body = await res.json();
         const items = (body.items || []).filter((x) => (x.type || "ERC-20") === "ERC-20" && (x.address_hash || x.address));
@@ -444,13 +447,10 @@ export async function resolveTokenDynamic(tokenInput, chain) {
   const geckoNet = GECKO_NET[chain];
   if (geckoNet) {
     try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 6000);
       const res = await fetch(
         `https://api.geckoterminal.com/api/v2/search/pools?query=${encodeURIComponent(query)}&network=${geckoNet}`,
-        { signal: ctrl.signal, headers: { accept: "application/json", "user-agent": USER_AGENT } }
+        { signal: requestSignal(6000), headers: { accept: "application/json", "user-agent": USER_AGENT } }
       );
-      clearTimeout(t);
       if (res.ok) {
         const body = await res.json();
         const prefix = `${geckoNet}_`;
@@ -525,6 +525,19 @@ async function resolveToken(tokenRaw, chainRaw) {
     }
     throw Object.assign(new Error(`no ERC-20 contract at ${tokenInput} on any supported chain (${Object.keys(RPCS).join(", ")})`), { http: 400 });
   }
+  // H-03: a symbol that exists on several chains with NO explicit scope is a
+  // guess, not an answer — require the caller to name the chain. Symbols
+  // unique to one chain keep resolving unscoped.
+  if (!chainGiven && !/^0x[0-9a-fA-F]{40}$/.test(tokenInput)) {
+    const upper = String(tokenInput).trim().toUpperCase().replace(/^\$/, "");
+    const homes = Object.keys(TOKENS).filter((c) => TOKENS[c]?.[upper]);
+    if (homes.length > 1) {
+      throw Object.assign(
+        new Error(`token '${tokenInput}' exists on multiple chains (${homes.join(", ")}); name the chain explicitly (e.g. '${upper} on ${homes[0]}')`),
+        { http: 400 }
+      );
+    }
+  }
   const hit = resolveTokenStatic(tokenInput, chain) || (await resolveTokenDynamic(tokenInput, chain));
   if (!hit) {
     const known = Object.keys(TOKENS[chain] || {});
@@ -587,6 +600,7 @@ export async function tokenSupply(tokenRaw, chainRaw) {
   const pinAttempt = async () => {
     const blkRes = await rpcCall(endpoints, "eth_blockNumber", [], { timeoutMs: 4000 });
     const tag = blkRes.result;
+    lastPinBlock = Number(BigInt(tag)); // remembered even if the pinned read set fails
     const ordered = [blkRes.endpoint, ...endpoints.filter((e) => e !== blkRes.endpoint)];
     const reads = await readSet(ordered, tag);
     return { tag, blockNumber: Number(BigInt(tag)), reads };
@@ -594,6 +608,7 @@ export async function tokenSupply(tokenRaw, chainRaw) {
 
   let attempt = null;
   let lastErr = null;
+  let lastPinBlock = null;
   // Attempt 1: pin to current head; attempt 2: fresh pin (first may be pruned).
   for (let i = 0; i < 2 && !attempt; i++) {
     try {
@@ -607,13 +622,17 @@ export async function tokenSupply(tokenRaw, chainRaw) {
   let blockNumber = null;
   let usedTag = null;
   let reads;
+  let attemptedBlock = null;
   if (attempt) {
     ({ tag: usedTag, blockNumber, reads } = attempt);
   } else {
     // Every endpoint failed pinned reads: honest latest-block fallback for the
-    // whole set, flagged unpinned with reduced confidence.
+    // whole set, flagged unpinned with reduced confidence. A pin that
+    // succeeded before its read failed is reported as attempted — the field
+    // block_number itself MUST be null so nobody replays the wrong block.
     blockPinned = false;
     usedTag = "latest";
+    blockNumber = null;
     try {
       reads = await readSet(endpoints, "latest");
     } catch (e) {
@@ -637,6 +656,14 @@ export async function tokenSupply(tokenRaw, chainRaw) {
   const blkNote = blockPinned && blockNumber != null ? ` at block ${blockNumber}` : "";
   const unpinnedNote = blockPinned ? "" : " (unpinned latest block)";
 
+  // Canonical scored-field bound: a value outside [0, 1e15] cannot be a
+  // legitimate schema answer — fail unavailable rather than emit it.
+  if (!Number.isFinite(totalSupplyVal) || totalSupplyVal < 0 || totalSupplyVal > 1e15) {
+    throw Object.assign(
+      new Error(`totalSupply ${totalSupplyVal} at ${address} on ${chain} is outside the canonical range [0, 1e15]`),
+      { http: 502 }
+    );
+  }
   const answer = `Total supply of ${label} on ${chain}: ${supplyStr} ${symbol || "tokens"}${blkNote}${unpinnedNote}.`;
   const pinnedNote = blockPinned ? `block-pinned at ${usedTag}` : "latest-block fallback (pinned block unavailable on all endpoints)";
   const reason = `Direct on-chain eth_call totalSupply() on ${chain} (${dec} decimals, BigInt scaling, ${pinnedNote}; ${chain} contract only${chainInferred ? `, inferred as the sole supported chain for ${address}` : ""}).`;
@@ -652,6 +679,7 @@ export async function tokenSupply(tokenRaw, chainRaw) {
     decimals: dec,
     block_number: blockNumber,
     block_pinned: blockPinned,
+    attempted_block_number: blockPinned ? null : lastPinBlock,
     as_of: asOf,
     source: supRes.endpoint,
     evidence_sha256: evidenceHash({ chain, address, blockNumber, blockTag: usedTag, totalSupplyHex: supRes.result, decimals: dec, blockPinned }),
@@ -683,46 +711,59 @@ export function decodeAbiString(hex) {
   return null;
 }
 
+const UINT256_MAX = (1n << 256n) - 1n;
+
 export function scaleTokenUnits(rawBigInt, decimals, maxFracDigits = 6) {
+  const raw = BigInt(rawBigInt);
+  if (raw < 0n || raw > UINT256_MAX) {
+    throw Object.assign(new Error(`token amount ${raw} is outside the uint256 range`), { http: 502 });
+  }
   const dec = Number(decimals);
-  if (dec <= 0) return { num: Number(rawBigInt), str: rawBigInt.toString() };
+  if (!Number.isInteger(dec) || dec < 0 || dec > 36) {
+    throw Object.assign(new Error(`invalid ERC-20 decimals '${decimals}'`), { http: 502 });
+  }
+  // The scored number is the EXACT value — never a 6-digit truncation that
+  // rounds real dust down to zero.
+  const exactStr = formatExactDecimal(raw, dec);
+  const num = Number(exactStr);
+  if (dec <= 0) return { num, str: raw.toString() };
   const base = 10n ** BigInt(dec);
-  const whole = rawBigInt / base;
-  const rem = rawBigInt % base;
-  if (rem === 0n) return { num: Number(whole), str: whole.toString() };
+  const whole = raw / base;
+  const rem = raw % base;
+  if (rem === 0n) return { num, str: whole.toString() };
   const fracFull = rem.toString().padStart(dec, "0");
   const fracTrimmed = fracFull.slice(0, maxFracDigits).replace(/0+$/, "");
-  const str = fracTrimmed ? `${whole}.${fracTrimmed}` : whole.toString();
-  return { num: Number(str), str };
+  const display = fracTrimmed ? `${whole}.${fracTrimmed}` : whole.toString();
+  // Positive dust must never DISPLAY as empty/zero — fall back to the exact
+  // decimal string whenever the compact rendering misrepresents a nonzero
+  // remainder as nothing.
+  if (Number(display) === 0 || (fracTrimmed === "" && rem > 0n)) {
+    return { num, str: exactStr };
+  }
+  return { num, str: display };
 }
 
 async function fetchBlockscoutHolders(chain, address) {
   const base = BLOCKSCOUT[chain];
   if (!base) return null;
   const url = `${base}/api/v2/tokens/${address}`;
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), 8000);
   try {
     const res = await fetch(url, {
       redirect: "follow",
-      signal: ctrl.signal,
+      signal: requestSignal(6000),
       headers: { accept: "application/json", "user-agent": USER_AGENT },
     });
-    clearTimeout(t);
     if (!res.ok) return null;
     const body = await res.json();
     let count = Number(body.holders_count ?? body.holders);
     let sourceUrl = url;
     if (!Number.isFinite(count) || count <= 0) {
       const cUrl = `${base}/api/v2/tokens/${address}/counters`;
-      const ctrl2 = new AbortController();
-      const t2 = setTimeout(() => ctrl2.abort(), 6000);
       const r2 = await fetch(cUrl, {
         redirect: "follow",
-        signal: ctrl2.signal,
+        signal: requestSignal(6000),
         headers: { accept: "application/json", "user-agent": USER_AGENT },
       });
-      clearTimeout(t2);
       if (r2.ok) {
         const b2 = await r2.json();
         count = Number(b2.token_holders_count ?? b2.holders_count ?? b2.holders);
@@ -739,7 +780,6 @@ async function fetchBlockscoutHolders(chain, address) {
       raw: body,
     };
   } catch {
-    clearTimeout(t);
     return null;
   }
 }
@@ -748,14 +788,11 @@ async function fetchGeckoTerminalHolders(chain, address) {
   const net = GECKO_NET[chain];
   if (!net) return null;
   const url = `https://api.geckoterminal.com/api/v2/networks/${net}/tokens/${address.toLowerCase()}/info`;
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), 8000);
   try {
     const res = await fetch(url, {
-      signal: ctrl.signal,
+      signal: requestSignal(6000),
       headers: { accept: "application/json", "user-agent": USER_AGENT },
     });
-    clearTimeout(t);
     if (!res.ok) return null;
     const body = await res.json();
     const attrs = body?.data?.attributes || {};
@@ -770,7 +807,6 @@ async function fetchGeckoTerminalHolders(chain, address) {
       raw: body,
     };
   } catch {
-    clearTimeout(t);
     return null;
   }
 }
@@ -778,14 +814,11 @@ async function fetchGeckoTerminalHolders(chain, address) {
 async function fetchEthplorerHolders(chain, address) {
   if (chain !== "ethereum") return null;
   const url = `https://api.ethplorer.io/getTokenInfo/${address}?apiKey=freekey`;
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), 8000);
   try {
     const res = await fetch(url, {
-      signal: ctrl.signal,
+      signal: requestSignal(6000),
       headers: { accept: "application/json", "user-agent": USER_AGENT },
     });
-    clearTimeout(t);
     if (!res.ok) return null;
     const body = await res.json();
     const count = Number(body.holdersCount);
@@ -799,7 +832,6 @@ async function fetchEthplorerHolders(chain, address) {
       raw: body,
     };
   } catch {
-    clearTimeout(t);
     return null;
   }
 }

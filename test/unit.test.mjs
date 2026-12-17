@@ -20,7 +20,10 @@ import {
 } from "../src/token.mjs";
 import { ensNamehash, keccak256Hex, isValidEvmAddress, validateEnsName, extractWalletParamsFromQuery } from "../src/wallet.mjs";
 import { extractCleanChainTvls, parseTvlQuery, resolveProtocolSlug, tvlLookup } from "../src/tvl.mjs";
-import { evidenceHash } from "../src/rpc.mjs";
+import { evidenceHash, requestContext, rpcCall, RpcError } from "../src/rpc.mjs";
+import { tokenSupply } from "../src/token.mjs";
+import { gasPrice } from "../src/gas.mjs";
+import { validatorPerformance, normalizeValidatorId as normVid } from "../src/beacon.mjs";
 import { decideValidator, decideToken } from "../scripts/preflight.mjs";
 
 test("beacon epochOrNull maps uint64 max to null and keeps valid epochs", () => {
@@ -132,12 +135,17 @@ test("miners/plumb.yaml declares all 4 canonical intents, params, and intent_map
 });
 
 test("preflight decision policy: PASS healthy/0x02, REJECT slashed/zero/concentrated, HOLD on error/high gas", () => {
+  const freshNow = new Date().toISOString();
   assert.equal(
-    decideValidator({ validator: { signal_status: "ok", validator_index: 206, status: "active_ongoing", slashed: false, effective_balance: 314000000000, validator_type: "consolidated_or_compounding" }, gas: { signal_status: "ok", gas_price_gwei: 0.2 } }).decision,
+    decideValidator({
+      validator: { signal_status: "ok", validator_index: 206, chain: "ethereum", status: "active_ongoing", slashed: false, effective_balance: 314000000000, validator_type: "consolidated_or_compounding", as_of: freshNow },
+      gas: { signal_status: "ok", chain: "ethereum", gas_price_gwei: 0.2, as_of: freshNow },
+      expectedIndex: 206,
+    }).decision,
     "PASS"
   );
   assert.equal(
-    decideValidator({ validator: { signal_status: "ok", validator_index: 1731581, status: "withdrawal_done", slashed: true, effective_balance: 0 } }).decision,
+    decideValidator({ validator: { signal_status: "ok", validator_index: 1731581, chain: "ethereum", status: "withdrawal_done", slashed: true, effective_balance: 0 }, gas: { signal_status: "ok", chain: "ethereum", gas_price_gwei: 1, as_of: freshNow }, expectedIndex: 1731581 }).decision,
     "REJECT"
   );
   assert.equal(
@@ -145,17 +153,79 @@ test("preflight decision policy: PASS healthy/0x02, REJECT slashed/zero/concentr
     "HOLD"
   );
   assert.equal(
-    decideToken({ supply: { signal_status: "ok", chain: "polygon", total_supply: 769000000 }, holders: { signal_status: "ok", holders_count: 500000, token_symbol: "USDT" }, gas: { signal_status: "ok", chain: "polygon", gas_price_gwei: 250 } }).decision,
+    decideToken({
+      supply: { signal_status: "ok", chain: "polygon", token: "0xc2132D05D31c914a87C6611C10748AEb04B58e8F", token_symbol: "USDT", total_supply: 769000000, block_pinned: true, verdict: "verified", as_of: freshNow },
+      holders: { signal_status: "ok", holders_count: 500000, token_symbol: "USDT", chain: "polygon", token: "0xc2132d05d31c914a87c6611c10748aeb04b58e8f", verdict: "verified", as_of: freshNow },
+      gas: { signal_status: "ok", chain: "polygon", gas_price_gwei: 250, as_of: freshNow },
+      expectedChain: "polygon",
+      expectedToken: "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
+    }).decision,
     "PASS"
   );
   assert.equal(
-    decideToken({ supply: { signal_status: "ok", chain: "ethereum", total_supply: 1000000 }, holders: { signal_status: "ok", holders_count: 12 }, gas: { signal_status: "ok", chain: "ethereum", gas_price_gwei: 1 } }).decision,
+    decideToken({
+      supply: { signal_status: "ok", chain: "ethereum", token: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", token_symbol: "USDC", total_supply: 1000000, block_pinned: true, verdict: "verified", as_of: freshNow },
+      holders: { signal_status: "ok", holders_count: 12, chain: "ethereum", token: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", verdict: "verified", as_of: freshNow },
+      gas: { signal_status: "ok", chain: "ethereum", gas_price_gwei: 1, as_of: freshNow },
+      expectedChain: "ethereum",
+      expectedToken: "USDC",
+    }).decision,
     "REJECT"
   );
   assert.equal(
-    decideToken({ supply: { signal_status: "error", error: "unsupported chain" }, holders: { signal_status: "error" } }).decision,
+    decideToken({ supply: { signal_status: "error", error: "unsupported chain" }, holders: { signal_status: "error" }, expectedChain: "solana" }).decision,
     "HOLD"
   );
+});
+
+test("preflight H-05 gates: missing/stale/unpinned/mismatched evidence never passes", () => {
+  const freshNow = new Date().toISOString();
+  const okV = { signal_status: "ok", validator_index: 206, chain: "ethereum", status: "active_ongoing", slashed: false, effective_balance: 32000000000, as_of: freshNow };
+  const okG = { signal_status: "ok", chain: "ethereum", gas_price_gwei: 1, as_of: freshNow };
+  // missing status (registered output maps only effective_balance) -> HOLD
+  assert.equal(decideValidator({ validator: { ...okV, status: undefined }, gas: okG, expectedIndex: 206 }).decision, "HOLD");
+  // missing index -> HOLD
+  assert.equal(decideValidator({ validator: { ...okV, validator_index: undefined }, gas: okG, expectedIndex: 206 }).decision, "HOLD");
+  // wrong index -> HOLD
+  assert.equal(decideValidator({ validator: { ...okV, validator_index: 207 }, gas: okG, expectedIndex: 206 }).decision, "HOLD");
+  // stale gas -> HOLD
+  assert.equal(decideValidator({ validator: okV, gas: { ...okG, as_of: "2020-01-01T00:00:00Z" }, expectedIndex: 206 }).decision, "HOLD");
+  // missing slashed flag -> HOLD
+  assert.equal(decideValidator({ validator: { ...okV, slashed: undefined }, gas: okG, expectedIndex: 206 }).decision, "HOLD");
+  // non-active status neither exited nor active_ongoing -> HOLD
+  assert.equal(decideValidator({ validator: { ...okV, status: "pending_initialized" }, gas: okG, expectedIndex: 206 }).decision, "HOLD");
+  // zero effective balance -> REJECT
+  assert.equal(decideValidator({ validator: { ...okV, effective_balance: 0 }, gas: okG, expectedIndex: 206 }).decision, "REJECT");
+
+  const okS = { signal_status: "ok", chain: "ethereum", token: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", token_symbol: "USDC", total_supply: 1000, block_pinned: true, verdict: "verified", as_of: freshNow };
+  const okH = { signal_status: "ok", holders_count: 5000, chain: "ethereum", token: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", token_symbol: "USDC", verdict: "verified", as_of: freshNow };
+  const tokArgs = { expectedChain: "ethereum", expectedToken: "USDC" };
+  // positive baseline: complete fresh proof passes
+  assert.equal(decideToken({ supply: okS, holders: okH, gas: okG, ...tokArgs }).decision, "PASS");
+  // unpinned supply -> HOLD
+  assert.equal(decideToken({ supply: { ...okS, block_pinned: false, verdict: "unpinned_latest" }, holders: okH, gas: okG, ...tokArgs }).decision, "HOLD");
+  // chain mismatch -> HOLD
+  assert.equal(decideToken({ supply: { ...okS, chain: "base" }, holders: okH, gas: okG, ...tokArgs }).decision, "HOLD");
+  // missing holders -> HOLD
+  assert.equal(decideToken({ supply: okS, holders: { signal_status: "error" }, gas: okG, ...tokArgs }).decision, "HOLD");
+  // missing holder chain -> HOLD
+  assert.equal(decideToken({ supply: okS, holders: { ...okH, chain: undefined }, gas: okG, ...tokArgs }).decision, "HOLD");
+  // missing holder contract -> HOLD
+  assert.equal(decideToken({ supply: okS, holders: { ...okH, token: undefined }, gas: okG, ...tokArgs }).decision, "HOLD");
+  // missing holder verdict -> HOLD
+  assert.equal(decideToken({ supply: okS, holders: { ...okH, verdict: undefined }, gas: okG, ...tokArgs }).decision, "HOLD");
+  // fractional holders count -> HOLD
+  assert.equal(decideToken({ supply: okS, holders: { ...okH, holders_count: 5000.5 }, gas: okG, ...tokArgs }).decision, "HOLD");
+  // missing target -> HOLD
+  assert.equal(decideToken({ supply: okS, holders: okH, gas: okG, expectedChain: "ethereum" }).decision, "HOLD");
+  // stale gas -> HOLD
+  assert.equal(decideToken({ supply: okS, holders: okH, gas: { ...okG, as_of: "2020-01-01T00:00:00Z" }, ...tokArgs }).decision, "HOLD");
+  // zero supply -> REJECT
+  assert.equal(decideToken({ supply: { ...okS, total_supply: 0 }, holders: okH, gas: okG, ...tokArgs }).decision, "REJECT");
+  // missing expectedIndex -> HOLD
+  assert.equal(decideValidator({ validator: okV, gas: okG }).decision, "HOLD");
+  // boolean true effective balance -> HOLD
+  assert.equal(decideValidator({ validator: { ...okV, effective_balance: true }, gas: okG, expectedIndex: 206 }).decision, "HOLD");
 });
 
 test("gas chain normalization tolerates real-world L1/L2 aliases and still rejects non-EVM", () => {
@@ -289,7 +359,7 @@ test("extractWalletParamsFromQuery masks .eth subjects before chain scan and rej
   // The .eth subject must never leak ".eth" into the chain scan: "on Base"
   // wins and chain is "Base", not "eth".
   const p = extractWalletParamsFromQuery("USDC balance of vitalik.eth on Base");
-  assert.deepEqual(p, { address: "vitalik.eth", chain: "Base", token: "USDC" });
+  assert.deepEqual(p, { address: "vitalik.eth", chain: "base", token: "USDC" });
 
   // A malformed .eth token is captured INTACT so validateEnsName rejects it
   // with http 400 downstream — never silently trimmed to "bad.eth".
@@ -499,7 +569,7 @@ test("server.mjs records safe error codes and excludes /health from stats", () =
   const rs = src.match(/function recordStat\([^)]*\) \{[\s\S]*?\n\}/);
   assert.ok(rs, "recordStat not found");
   assert.ok(rs[0].includes('"/health"'), "recordStat must exclude /health");
-  assert.ok(src.includes('version: "0.3.2"'));
+  assert.ok(src.includes('version: "0.3.4"'));
 });
 
 test("validator id: plain, float and exponent forms of an integer are accepted; anything else is refused", () => {
@@ -571,7 +641,10 @@ test("tokenPoolTvl judges emptiness in the requested scope, not globally", async
     assert.equal(scoped.verdict, "chain_no_pools_found");
     assert.equal(scoped.confidence, 0.6);
     assert.equal(scoped.pool_count, 0);
-    assert.equal(scoped.tvl_usd, 0);
+    // B-04: empty scope is never a scored zero — tvl fields stay null while
+    // verdict/confidence carry the honest signal.
+    assert.equal(scoped.tvl_usd, null);
+    assert.equal(scoped.chain_tvl_usd, null);
     assert.equal(scoped.global_tvl_usd, 123.45);
     assert.match(scoped.answer, /0 DEX pools found/);
 
@@ -585,6 +658,392 @@ test("tokenPoolTvl judges emptiness in the requested scope, not globally", async
     assert.equal(glob.verdict, "no_pools_found");
     assert.equal(glob.confidence, 0.6);
     assert.equal(glob.pool_count, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+
+// ---------------------------------------------------------------------------
+// Round-3 audit regressions: H-02 deadlines, H-03 scopes, H-04 dust/pins,
+// M-03 gas precision, M-04 validator validation.
+// ---------------------------------------------------------------------------
+
+test("H-03: conflicting colon scope vs chain param is rejected, never silently picked", () => {
+  assert.throws(() => parseTokenRequest("base:USDC", "ethereum"), (e) => {
+    assert.equal(e.http, 400);
+    assert.match(e.message, /conflicting|ambiguous/i);
+    return true;
+  });
+  // agreement is fine
+  const ok = parseTokenRequest("base:USDC", "base");
+  assert.equal(ok.chain, "base");
+  assert.equal(ok.tokenInput, "USDC");
+});
+
+test("H-03: malformed address-like tokens rejected before extraction", () => {
+  for (const bad of ["0x" + "ab".repeat(20) + "ff", "0x" + "ab".repeat(19)]) {
+    assert.throws(() => parseTokenRequest(bad, "ethereum"), (e) => {
+      assert.equal(e.http, 400);
+      assert.match(e.message, /malformed/);
+      return true;
+    }, `expected 400 for ${bad}`);
+    assert.throws(() => extractWalletParamsFromQuery(`balance of ${bad} on ethereum`), (e) => {
+      assert.equal(e.http, 400);
+      return true;
+    });
+  }
+});
+
+test("H-03: multichain symbol without chain scope is refused; unique symbols still resolve", async () => {
+  const homes = Object.keys(TOKENS).filter((c) => TOKENS[c]?.USDC);
+  assert.ok(homes.length > 1, "USDC fixture expectation: multichain");
+  await assert.rejects(() => tokenSupply("USDC", null), (e) => {
+    assert.equal(e.http, 400);
+    assert.match(e.message, /multiple chains/);
+    return true;
+  });
+  // unique symbols keep resolving unscoped (only one registry home)
+  const shibHomes = Object.keys(TOKENS).filter((c) => TOKENS[c]?.SHIB);
+  assert.equal(shibHomes.length, 1);
+});
+
+test("H-03: ARB as asset vs 'on ARB' as scope; multiple distinct assets rejected", () => {
+  // 'on ARB' is a scope mention (ARB is an arbitrum alias), not the asset.
+  const scoped = extractWalletParamsFromQuery("balance of 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 on ARB");
+  assert.equal(scoped.chain, "arbitrum");
+  assert.equal(scoped.token, null);
+  // bare ARB with no scope reads as the asset, never a chain.
+  const bare = extractWalletParamsFromQuery("ARB balance of 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045");
+  assert.equal(bare.token, "ARB");
+  assert.equal(bare.chain, null);
+  assert.throws(() => extractWalletParamsFromQuery("USDT USDC balance of 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 on ethereum"), (e) => {
+    assert.equal(e.http, 400);
+    assert.match(e.message, /ambiguous assets/);
+    return true;
+  });
+});
+
+test("H-03: repeated explicit scopes must agree; agreeing duplicates are fine", () => {
+  const ok = extractWalletParamsFromQuery("balance of vitalik.eth on base in base");
+  assert.equal(ok.chain, "base");
+  assert.throws(() => extractWalletParamsFromQuery("balance of vitalik.eth on base in polygon"), (e) => {
+    assert.equal(e.http, 400);
+    return true;
+  });
+});
+
+test("H-04: positive dust is never displayed as zero; uint256/decimals guards", async () => {
+  const fiveWei = scaleTokenUnits(5n, 18, 6);
+  assert.notEqual(Number(fiveWei.str), 0);
+  assert.match(fiveWei.str, /0\.0{17}5/);
+  assert.ok(fiveWei.num > 0);
+  // normal amounts stay compact
+  assert.equal(scaleTokenUnits(1234567890000000000n, 18, 6).str, "1.234567");
+  // uint256 overflow rejected
+  assert.throws(() => scaleTokenUnits((1n << 256n), 18), /uint256/);
+  // invalid decimals rejected
+  assert.throws(() => scaleTokenUnits(1n, 99), /decimals/);
+  // zero decimals exact
+  assert.equal(scaleTokenUnits(7n, 0).str, "7");
+});
+
+test("M-04: validator id normalization enforces schema bound after numeric normalization", () => {
+  assert.equal(normVid("1000000000"), "1000000000"); // upper bound passes
+  assert.equal(normVid("1000000001"), null); // next integer fails before lookup
+  assert.equal(normVid("1.731581e+06"), "1731581"); // scientific notation normalized
+  assert.equal(normVid("1731581"), "1731581");
+  const pk = "0x" + "ab".repeat(48);
+  assert.equal(normVid(pk), pk); // pubkey preserved
+  assert.equal(normVid("not-a-validator"), null);
+  assert.equal(normVid("9".repeat(30)), null); // arbitrary digit strings rejected
+});
+
+test("M-04: beacon response validation rejects mismatched/invalid records", async () => {
+  const realFetch = globalThis.fetch;
+  const jsonRes = (obj) => new Response(JSON.stringify(obj), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    // index mismatch
+    globalThis.fetch = async () => jsonRes({ data: { index: "999", balance: "32000000000", status: "active_ongoing", validator: { pubkey: "0x" + "ab".repeat(48), effective_balance: "32000000000", slashed: false, withdrawal_credentials: "0x0100000000000000000000000000000000000000000000000000000000000000" } } });
+    await assert.rejects(() => validatorPerformance("206"), (e) => {
+      assert.equal(e.http, 502);
+      assert.match(e.message, /does not match/);
+      return true;
+    });
+    // valid record passes
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes("headers/head")) return jsonRes({ data: { header: { message: { slot: "13000000" } } } });
+      return jsonRes({ data: { index: "206", balance: "32000000000", status: "active_ongoing", validator: { pubkey: "0x" + "ab".repeat(48), effective_balance: "32000000000", slashed: false, withdrawal_credentials: "0x0100000000000000000000000000000000000000000000000000000000000000" } } });
+    };
+    const out = await validatorPerformance("206");
+    assert.equal(out.validator_index, 206);
+    assert.equal(out.head_slot_approximate, true);
+    assert.equal(out.effective_balance, 32000000000);
+    // invalid slashed/status shape
+    globalThis.fetch = async () => jsonRes({ data: { index: "206", balance: "32000000000", status: "active_ongoing", validator: { effective_balance: "32000000000" } } });
+    await assert.rejects(() => validatorPerformance("206"), (e) => {
+      assert.equal(e.http, 502);
+      return true;
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("M-03: tiny gas prices never round down to free; exact wei derivation", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes("coinbase")) return new Response(JSON.stringify({ data: { amount: "3000" } }), { status: 200 });
+      const body = JSON.parse(init?.body || "{}");
+      const mk = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+      if (body.method === "eth_gasPrice") return mk("0x64"); // 100 wei
+      if (body.method === "eth_getBlockByNumber") return mk({ number: "0x100", hash: "0xabc", baseFeePerGas: "0x64" });
+      if (body.method === "eth_feeHistory") return mk({ baseFeePerGas: ["0x64"], reward: [["0x64"]] });
+      return new Response("nf", { status: 404 });
+    };
+    const out = await gasPrice("base");
+    assert.ok(out.gas_price_gwei > 0, `100 wei must be positive, got ${out.gas_price_gwei}`);
+    assert.equal(out.gas_price_wei, "100");
+    assert.ok(out.transfer_fee_native > 0, "transfer cost never rounds a positive price to zero");
+    assert.match(out.answer, /approximate context/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("H-02: rpc abort covers slow body reads; shared request deadline bounds everything", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    // a body that takes 300ms to read, request budget 150ms -> DeadlineError
+    globalThis.fetch = async (url, init) => {
+      const slow = new ReadableStream({
+        start(c) {
+          const chunk = new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x1" }));
+          const timer = setTimeout(() => { c.enqueue(chunk); c.close(); }, 300);
+          init?.signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            c.error(new Error("aborted"));
+          });
+        },
+      });
+      return new Response(slow, { status: 200 });
+    };
+    const t0 = Date.now();
+    await assert.rejects(
+      () => requestContext(Date.now() + 150, () => rpcCall(["http://x"], "eth_blockNumber", [], { timeoutMs: 5000 })),
+      (e) => e instanceof Error
+    );
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed < 250, `deadline must bound the body read at ~150ms; took ${elapsed}ms`);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("H-03/M-01: server rejects conflicting duplicate query keys and unsupported methods", async () => {
+  const { spawn } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const proc = spawn(process.execPath, ["src/server.mjs"], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    env: { ...process.env, PORT: String(port), HOST: "127.0.0.1" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  const base = `http://127.0.0.1:${port}`;
+  let up = false;
+  for (let i = 0; i < 60; i++) {
+    try {
+      const r = await fetch(`${base}/health`);
+      if (r.ok) { up = true; break; }
+    } catch {}
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.ok(up, "plumb server did not start");
+  try {
+    const dup = await (await fetch(`${base}/v1/gas-price?chain=ethereum&chain=base`)).json();
+    assert.equal(dup.signal_status, "error");
+    assert.match(dup.error, /conflicting duplicate/);
+    const put = await fetch(`${base}/v1/gas-price?chain=ethereum`, { method: "PUT" });
+    assert.equal(put.status, 405);
+    const del = await fetch(`${base}/v1/token-supply?token=USDC`, { method: "DELETE" });
+    assert.equal(del.status, 405);
+    const patch = await fetch(`${base}/v1/gas-price?chain=ethereum`, { method: "PATCH", body: "{}" });
+    assert.equal(patch.status, 405);
+    // POST is a supported method on this service — it must NOT be 405.
+    const post = await fetch(`${base}/health`, { method: "POST", body: "{}" });
+    assert.notEqual(post.status, 405);
+  } finally {
+    proc.kill("SIGKILL");
+    await new Promise((r) => { proc.on("exit", r); setTimeout(r, 1500); });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Round-4 consolidation regressions: cross-alias conflicts, strict numeric
+// shapes, TVL unavailability, wallet pin fallback, malformed suffixes.
+// ---------------------------------------------------------------------------
+
+test("H-03 cross-alias conflicts reject before any RPC: chain/network, token aliases, query aliases", async () => {
+  const port = 21000 + Math.floor(Math.random() * 9000);
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const child = spawn(process.execPath, ["src/server.mjs"], {
+    cwd: root,
+    env: { ...process.env, PORT: String(port), HOST: "127.0.0.1" },
+    stdio: "ignore",
+  });
+  try {
+    let up = false;
+    for (let i = 0; i < 60 && !up; i++) {
+      try { const r = await fetch(`http://127.0.0.1:${port}/health`); if (r.ok) up = true; } catch {}
+      if (!up) await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.ok(up, "server did not start");
+    const base = `http://127.0.0.1:${port}`;
+    const err = async (u) => (await (await fetch(u)).json());
+    // chain vs network disagreement
+    assert.match((await err(`${base}/v1/gas-price?chain=ethereum&network=base`)).error || "", /conflicting/i);
+    // agreeing aliases pass validation: chain=ethereum + network=eth canonicalize
+    // identically, so the failure must be the missing token, never a conflict
+    const agree = await err(`${base}/v1/token-supply?chain=ethereum&network=eth`);
+    assert.doesNotMatch(agree.error || "", /conflicting/i);
+    assert.match(agree.error || "", /missing required parameter: token/);
+    // two distinct tokens in one query are a conflict, never first-wins
+    assert.match((await err(`${base}/v1/token-supply?query=${encodeURIComponent("USDC and USDT on ethereum")}`)).error || "", /conflicting/i);
+    // token vs contract disagreement
+    assert.match((await err(`${base}/v1/token-supply?token=USDC&contract=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48&chain=ethereum`)).error || "", /conflicting/i);
+    // structured chain vs query-extracted chain disagreement
+    assert.match((await err(`${base}/v1/token-supply?token=USDC&chain=ethereum&query=${encodeURIComponent("USDC on base")}`)).error || "", /conflicting/i);
+    // query/question conflicting aliases
+    assert.match((await err(`${base}/v1/gas-price?query=gas+on+ethereum&question=gas+on+base`)).error || "", /conflicting/i);
+    // malformed 0x + 40hex + nonhex suffix rejected even with structured fields
+    const bad = "0x" + "ab".repeat(20) + "zz";
+    assert.match((await err(`${base}/v1/token-supply?token=USDC&chain=ethereum&query=${encodeURIComponent("supply of " + bad)}`)).error || "", /malformed/i);
+    // wallet: structured vs extracted mismatch
+    assert.match((await err(`${base}/v1/wallet-balance?chain=ethereum&query=${encodeURIComponent("balance of vitalik.eth on base")}`)).error || "", /conflicting/i);
+  } finally {
+    child.kill("SIGKILL");
+    await new Promise((r) => { child.on("exit", r); setTimeout(r, 1200); });
+  }
+});
+
+test("H-04 wallet native fallback: pin failure at 0x123 -> latest read, block_number null, attempted 291", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, init) => {
+      const body = JSON.parse(init?.body || "{}");
+      const mk = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+      if (body.method === "eth_blockNumber") return mk("0x123"); // 291
+      if (body.method === "eth_getBalance") {
+        const tag = body.params?.[1];
+        if (tag === "0x123") return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "missing trie node" } }), { status: 200 });
+        if (tag === "latest") return mk("0x5"); // 5 wei
+      }
+      if (body.method === "eth_chainId") return mk("0x1");
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32601, message: "nf" } }), { status: 200 });
+    };
+    const { walletBalance } = await import("../src/wallet.mjs");
+    const out = await walletBalance("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045", "ethereum", null);
+    assert.equal(out.block_number, null);
+    assert.equal(out.attempted_block_number, 291);
+    assert.equal(out.block_pinned, false);
+    assert.equal(out.balance_raw, "5");
+    assert.ok(out.balance > 0, "5 wei is never displayed as zero");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("beacon normalizeValidatorId: null/blank/fraction/hex refused", async () => {
+  const { normalizeValidatorId: nv } = await import("../src/beacon.mjs");
+  assert.equal(nv(null), null);
+  assert.equal(nv(""), null);
+  assert.equal(nv("   "), null);
+  assert.equal(nv("206.5"), null);
+  assert.equal(nv("0x123"), null);
+  assert.equal(nv("206"), "206");
+});
+
+test("tvl chainTvl: missing/invalid TVL is unavailable, explicit zero preserved", async () => {
+  const { tvlLookup } = await import("../src/tvl.mjs");
+  const realFetch = globalThis.fetch;
+  try {
+    const { resetTvlCache } = await import("../src/tvl.mjs");
+    // {} protocol detail / missing tvl -> unavailable
+    globalThis.fetch = async () => new Response(JSON.stringify([{ name: "Ethereum", tvl: null }]), { status: 200 });
+    await assert.rejects(() => tvlLookup("ethereum", null), (e) => {
+      assert.equal(e.http, 502);
+      assert.equal(e.status, "unavailable");
+      return true;
+    });
+    // explicit zero is a genuine zero, not an error
+    resetTvlCache();
+    globalThis.fetch = async () => new Response(JSON.stringify([{ name: "Ethereum", tvl: 0 }]), { status: 200 });
+    const zero = await tvlLookup("ethereum", null);
+    assert.equal(zero.tvl_usd, 0);
+    assert.equal(zero.verdict, "verified");
+    // valid positive passes
+    resetTvlCache();
+    globalThis.fetch = async () => new Response(JSON.stringify([{ name: "Ethereum", tvl: 123.45 }]), { status: 200 });
+    const ok = await tvlLookup("ethereum", null);
+    assert.equal(ok.tvl_usd, 123.45);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("tvl protocol detail: empty object -> unavailable; scoped non-listed chain -> null + chain_not_listed", async () => {
+  const { tvlLookup, resetTvlCache } = await import("../src/tvl.mjs");
+  const realFetch = globalThis.fetch;
+  try {
+    // /protocols lists Aave; empty detail object carries no valid global tail
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes("/protocols")) return new Response(JSON.stringify([{ name: "Aave", slug: "aave" }]), { status: 200 });
+      if (u.includes("/protocol/aave")) return new Response(JSON.stringify({}), { status: 200 });
+      return new Response("nf", { status: 404 });
+    };
+    await assert.rejects(() => tvlLookup("aave", null), (e) => {
+      assert.equal(e.http, 502);
+      return true;
+    });
+    // valid detail, but scoped to a chain the protocol is not listed on
+    resetTvlCache();
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes("/protocols")) return new Response(JSON.stringify([{ name: "Aave", slug: "aave" }]), { status: 200 });
+      if (u.includes("/protocol/aave")) {
+        return new Response(JSON.stringify({ tvl: [{ totalLiquidityUSD: 10 }], currentChainTvls: { Ethereum: 10 } }), { status: 200 });
+      }
+      return new Response("nf", { status: 404 });
+    };
+    const out = await tvlLookup("aave", "arbitrum");
+    assert.equal(out.tvl_usd, null);
+    assert.match(out.verdict, /chain_not_listed/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("gas missing priority fee: null in fields, never zero", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes("coinbase")) return new Response("not found", { status: 404 });
+      const body = JSON.parse(init?.body || "{}");
+      const mk = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+      if (body.method === "eth_gasPrice") return mk("0x64");
+      if (body.method === "eth_getBlockByNumber") return mk({ number: "0x100", hash: "0xabc", baseFeePerGas: "0x64" });
+      if (body.method === "eth_feeHistory") return mk({ baseFeePerGas: ["0x64"], reward: [[]] }); // no priority samples
+      return new Response("nf", { status: 404 });
+    };
+    const out = await gasPrice("base");
+    assert.equal(out.priority_fee_gwei, null);
+    assert.equal(out.max_fee_gwei, null);
+    assert.match(out.reason + out.answer, /priority/i);
   } finally {
     globalThis.fetch = realFetch;
   }

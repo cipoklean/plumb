@@ -1,32 +1,35 @@
 name: External Funnel TLS & Semantic Canary
 
+# Off-peak staggered schedule (7/22/37/52 past the hour) plus manual runs.
+# The whole probe is scripts/external-canary.sh — the same file a separate
+# host cron can run, so CI and the off-host monitor never drift apart.
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/external-health.yml'
+      - 'scripts/external-canary.sh'
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   external-probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 8
     steps:
-      - name: Probe plumbline-chain (#6355) over normal public DNS & TLS
-        run: |
-          set -euo pipefail
-          echo "=== /health ==="
-          H=$(curl -fsS --max-time 15 "https://hermes-node.tail007e79.ts.net:8443/health")
-          echo "$H" | jq -e '.ok == true and .signal_status == "ok"'
-          echo "=== /v1/validator-performance?validator_index=1 ==="
-          V=$(curl -fsS --max-time 15 "https://hermes-node.tail007e79.ts.net:8443/v1/validator-performance?validator_index=1")
-          echo "$V" | jq -e '.signal_status == "ok" and (.effective_balance | type == "number") and .effective_balance > 0'
+      - uses: actions/checkout@v4
 
-      - name: Probe plumbline-edgar (#6392) over normal public DNS & TLS (recent + 2015 archive)
-        run: |
-          set -euo pipefail
-          echo "=== /edgar/health ==="
-          H=$(curl -fsS --max-time 15 "https://hermes-node.tail007e79.ts.net/edgar/health")
-          echo "$H" | jq -e '.ok == true and .signal_status == "ok"'
-          echo "=== /edgar/v1/filings (AAPL 10-Q in 2015 — archive regression) ==="
-          F=$(curl -fsSG --max-time 25 "https://hermes-node.tail007e79.ts.net/edgar/v1/filings" \
-            --data-urlencode 'entity=AAPL' --data-urlencode 'period=10-Q in 2015')
-          echo "$F" | jq -e '.signal_status == "ok" and .filing_count == 3 and (.urls | length) == 3 and ([.filing_details[].accession_number] == ["0001193125-15-259935","0001193125-15-153166","0001193125-15-023697"])'
+      - name: Run the external canary (all five capabilities + EDGAR)
+        env:
+          # Public service base URLs are NOT secret; keep them in repo variables.
+          PLUMB_URL: ${{ vars.CANARY_PLUMB_URL || 'https://hermes-node.tail007e79.ts.net:8443' }}
+          EDGAR_URL: ${{ vars.CANARY_EDGAR_URL || 'https://hermes-node.tail007e79.ts.net/edgar' }}
+          # Optional heartbeat, scoped to this step only. When absent the
+          # script skips the ping; when present the URL is passed straight to
+          # curl and never echoed.
+          HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
+        run: bash scripts/external-canary.sh

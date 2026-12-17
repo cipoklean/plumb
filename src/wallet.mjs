@@ -6,7 +6,8 @@
 // read is pinned to a single block height with honest latest-fallback.
 
 import { GAS_CHAINS, CHAIN_META, normalizeGasChain } from "./gas.mjs";
-import { rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
+import { oneScope, assertNoMalformedAddresses } from "./scope.mjs";
+import { requestSignal, rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
 import {
   TOKENS,
   parseDecimalsHex,
@@ -207,13 +208,10 @@ export async function resolveEnsName(name, { endpoints = ENS_ENDPOINTS } = {}) {
       /* on-chain path failed; try the public resolver API */
     }
     try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 6000);
       const res = await fetch(`https://api.ensideas.com/ens/resolve/${encodeURIComponent(candidate)}`, {
-        signal: ctrl.signal,
+        signal: requestSignal(6000),
         headers: { accept: "application/json", "user-agent": USER_AGENT },
       });
-      clearTimeout(t);
       if (res.ok) {
         const body = await res.json();
         const addr = body?.address;
@@ -278,6 +276,10 @@ export function extractWalletParamsFromQuery(rawq) {
   const text = String(rawq || "");
   const out = { address: null, chain: null, token: null };
 
+  // 0) A malformed 0x hex token (not exactly 40 hex chars) is rejected BEFORE
+  //    extraction — never silently truncated into a different address.
+  assertNoMalformedAddresses(text);
+
   // 1) Capture every subject token first.
   const subjects = [];
   for (const re of [WALLET_ADDR_RE, WALLET_ENS_RE]) {
@@ -296,40 +298,94 @@ export function extractWalletParamsFromQuery(rawq) {
     masked = masked.slice(0, s.index) + " ".repeat(s.value.length) + masked.slice(s.index + s.value.length);
   }
 
-  // 3) Chain: explicit "on <chain>" / "in <chain>" phrasing wins. The phrase
-  //    capture stops before the next on/in keyword; every chain mention inside
-  //    it must canonicalize to ONE chain or the query is ambiguous.
+  // 3) Collect EVERY explicit scope mention: all "on <chain>" / "in <chain>"
+  //    phrases (not just the first), colon prefixes ("base: ...") and
+  //    parenthetical scopes ("(base)"). Every explicit scope must agree —
+  //    two distinct chains are a hard 400, never a silent first-wins pick.
   const mentionsIn = (phrase) => {
     const hits = [];
     for (const m of String(phrase).matchAll(WALLET_CHAIN_G_RE)) {
-      hits.push({ raw: m[1], canon: walletChainCanon(m[1]) });
+      hits.push({ raw: m[1], canon: walletChainCanon(m[1]), index: m.index });
     }
     return hits;
   };
-  const ambiguous = (hits) =>
-    Object.assign(
-      new Error(`ambiguous conflicting chains in query: ${hits.map((h) => h.raw).join(" vs ")} — name exactly one chain`),
-      { http: 400 }
-    );
+  const explicitHits = [];
+  const spans = []; // [start, end) spans to remove before symbol matching
   const scopeRe = /\b(?:on|in)\s+((?:(?!\b(?:on|in)\b)[a-zA-Z0-9&/'’()\s-]){1,60})/gi;
-  let chainHits = null;
   for (const m of masked.matchAll(scopeRe)) {
     const hits = mentionsIn(m[1]);
     if (hits.length) {
-      chainHits = hits;
-      break;
+      explicitHits.push(...hits);
+      // The scope span ends at the END of the chain mention itself — words
+      // after it ("on Base USDC balance of ...") are assets/subjects, never
+      // part of the scope, and must survive for symbol matching.
+      const first = hits[0];
+      const relEnd = m[1].toLowerCase().indexOf(first.raw.toLowerCase()) + first.raw.length;
+      const prefixLen = m[0].length - m[1].length; // "on"/"in" + whitespace
+      spans.push([m.index, m.index + prefixLen + relEnd]);
     }
   }
-  if (!chainHits) chainHits = mentionsIn(masked);
-  if (chainHits.length) {
-    const distinct = [...new Set(chainHits.map((h) => h.canon))];
-    if (distinct.length > 1) throw ambiguous(chainHits);
-    out.chain = chainHits[0].raw;
+  const colon = masked.match(/^\s*([a-zA-Z0-9 -]{2,24})\s*[:/]\s*\S/);
+  if (colon) {
+    const hits = mentionsIn(colon[1]);
+    if (hits.length === 1 && hits[0].canon === walletChainCanon(colon[1].trim())) {
+      explicitHits.push(...hits);
+      spans.push([colon.index, colon.index + colon[0].length - 1]);
+    }
+  }
+  for (const pm of masked.matchAll(/\(([^)]{2,30})\)/g)) {
+    const hits = mentionsIn(pm[1]);
+    if (hits.length === 1 && hits[0].canon === walletChainCanon(pm[1].trim())) {
+      explicitHits.push(...hits);
+      spans.push([pm.index, pm.index + pm[0].length]);
+    }
+  }
+
+  // 4) Remove scope spans before symbol matching — "on ARB" scopes the query
+  //    to arbitrum and must not leave ARB behind to be read as the asset.
+  let rest = masked;
+  for (const [a, b] of spans.sort((x, y) => y[0] - x[0])) {
+    rest = rest.slice(0, a) + " ".repeat(b - a) + rest.slice(b);
+  }
+
+  // 5) Token symbols: every distinct match in the scope-free text. Two
+  //    different asset symbols are ambiguous — refuse, never pick one.
+  const tokenMatches = [];
+  for (const tm of rest.matchAll(new RegExp(WALLET_TOKEN_RE.source, "gi"))) {
+    tokenMatches.push(tm[0].toUpperCase());
+  }
+  const distinctTokens = [...new Set(tokenMatches)];
+  if (distinctTokens.length > 1) {
+    throw Object.assign(
+      new Error(`ambiguous assets in query: ${distinctTokens.join(" vs ")} — name exactly one token`),
+      { http: 400 }
+    );
+  }
+  const tokenHit = distinctTokens[0] || null;
+  // Mask the token too, so a bare chain scan never re-reads asset text.
+  let bare = rest;
+  if (tokenHit) {
+    bare = bare.replace(new RegExp(`\\b${tokenHit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi"), " ");
+  }
+
+  // 6) Chain resolution: explicit scopes win as a SET (all must agree); with
+  //    no explicit scope, every bare chain mention must agree. Bare scanning
+  //    runs AFTER token masking so "ARB" reads as the asset, while "on ARB"
+  //    already scoped the query above.
+  let chainValues = [];
+  if (explicitHits.length) {
+    chainValues = explicitHits.map((h) => h.canon);
+  } else {
+    chainValues = mentionsIn(bare).map((h) => h.canon);
+  }
+  const canon = oneScope(chainValues, (c) => c);
+  if (canon) {
+    out.chain = canon;
   }
 
   if (subjects.length === 1) {
     out.address = subjects[0].value;
-    out.token = walletTokenFromText(masked);
+    out.token = tokenHit;
     return out;
   }
   if (subjects.length >= 2) {
@@ -348,20 +404,31 @@ export function extractWalletParamsFromQuery(rawq) {
     } else {
       const s1Addr = WALLET_ADDR_CTX_RE.test(c1);
       const s2Addr = WALLET_ADDR_CTX_RE.test(c2);
-      if (s1Addr || !s2Addr) {
+      if (s1Addr && !s2Addr) {
         out.address = s1.value;
         out.token = s2.value;
-      } else {
+      } else if (s2Addr && !s1Addr) {
         out.address = s2.value;
         out.token = s1.value;
+      } else {
+        // Genuinely ambiguous subjects — refuse rather than guess which one is
+        // the wallet and which is the token contract.
+        throw Object.assign(
+          new Error(`ambiguous subjects in query: cannot tell which of ${s1.value} / ${s2.value} is the wallet — name the wallet explicitly`),
+          { http: 400 }
+        );
       }
     }
     return out;
   }
   // No address/ENS at all: still surface chain + any token symbol.
-  out.token = walletTokenFromText(masked);
+  out.token = tokenHit;
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// walletBalance
+// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // walletBalance
@@ -410,6 +477,7 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
   if (isNative) {
     let blockPinned = true;
     let blockNumber = null;
+    let attemptedBlock = null;
     let usedTag = null;
     let balRes = null;
     try {
@@ -420,10 +488,15 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
     } catch {
       blockPinned = false;
       usedTag = "latest";
+      attemptedBlock = blockNumber; // remember the failed pin, then clear it
+      blockNumber = null;
       balRes = await rpcCall(endpoints, "eth_getBalance", [address, "latest"], { timeoutMs: 8000 });
     }
     const raw = BigInt(balRes.result);
     const { num, str } = scaleTokenUnits(raw, 18, 6);
+    if (!(num >= 0) || num > 1e15) {
+      throw Object.assign(new Error(`balance ${num} is outside the canonical schema range [0, 1e15]`), { http: 502, status: "unavailable" });
+    }
     const exact = formatExactDecimal(raw, 18);
     const blkNote = blockPinned && blockNumber != null ? ` at block ${blockNumber}` : "";
     const unpinnedNote = blockPinned ? "" : " (unpinned latest block)";
@@ -445,6 +518,7 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
       decimals: 18,
       block_number: blockNumber,
       block_pinned: blockPinned,
+      attempted_block_number: blockPinned ? null : attemptedBlock,
       as_of: asOf,
       source: balRes.endpoint,
       evidence_sha256: evidenceHash({ chain, address, blockTag: usedTag, balanceHex: balRes.result, blockPinned }),
@@ -488,6 +562,7 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
 
   let blockPinned = true;
   let blockNumber = null;
+  let attemptedBlock = null;
   let usedTag = null;
   let reads = null;
   let lastErr = null;
@@ -505,6 +580,8 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
   if (!reads) {
     blockPinned = false;
     usedTag = "latest";
+    attemptedBlock = blockNumber; // a pin may have succeeded before the read failed — report it, then clear
+    blockNumber = null;
     try {
       reads = await readSet(endpoints, "latest");
     } catch (e) {
@@ -524,6 +601,9 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
   const symbol = tokenSymbol || decodeAbiString(symRes?.result) || null;
   const symbolOnChain = !tokenSymbol && decodeAbiString(symRes?.result) != null;
   const { num, str } = scaleTokenUnits(raw, dec, 6);
+  if (!(num >= 0) || num > 1e15) {
+    throw Object.assign(new Error(`balance ${num} is outside the canonical schema range [0, 1e15]`), { http: 502, status: "unavailable" });
+  }
   const exact = formatExactDecimal(raw, dec);
   const label = symbol ? `${symbol} (${tokenAddress})` : `token ${tokenAddress}`;
   const blkNote = blockPinned && blockNumber != null ? ` at block ${blockNumber}` : "";
@@ -547,6 +627,7 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
     decimals: dec,
     block_number: blockNumber,
     block_pinned: blockPinned,
+    attempted_block_number: blockPinned ? null : attemptedBlock,
     as_of: asOf,
     source: balRes.endpoint,
     evidence_sha256: evidenceHash({ chain, address, tokenAddress, blockTag: usedTag, balanceHex: balRes.result, decimals: dec, blockPinned }),

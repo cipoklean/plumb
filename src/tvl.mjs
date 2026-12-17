@@ -7,7 +7,8 @@
 //     parentProtocol aggregate so "Aave" returns all versions combined while
 //     "Aave V3" returns that deployment only.
 
-import { evidenceHash, USER_AGENT, RpcError } from "./rpc.mjs";
+import { requestSignal, evidenceHash, USER_AGENT, RpcError } from "./rpc.mjs";
+import { assertNoMalformedAddresses } from "./scope.mjs";
 
 const LLAMA_CHAINS_URL = "https://api.llama.fi/v2/chains";
 const LLAMA_PROTOCOLS_URL = "https://api.llama.fi/protocols";
@@ -24,28 +25,42 @@ async function cachedJson(url, { timeoutMs = 15000 } = {}) {
   if (hit && Date.now() - hit.ts < CACHE_TTL_MS) {
     return { data: hit.data, cacheAgeSec: Math.max(0, Math.round((Date.now() - hit.ts) / 1000)) };
   }
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      signal: ctrl.signal,
-      headers: { accept: "application/json", "user-agent": USER_AGENT },
-    });
-    if (!res.ok) throw new RpcError(`HTTP ${res.status} from ${url}`);
-    const data = await res.json();
-    cache.delete(url);
-    if (cache.size >= CACHE_MAX) {
-      const oldest = cache.keys().next().value;
-      if (oldest !== undefined) cache.delete(oldest);
-    }
-    cache.set(url, { ts: Date.now(), data });
-    return { data, cacheAgeSec: 0 };
-  } finally {
-    clearTimeout(t);
+  const res = await fetch(url, {
+    signal: requestSignal(timeoutMs),
+    headers: { accept: "application/json", "user-agent": USER_AGENT },
+  });
+  if (!res.ok) throw new RpcError(`HTTP ${res.status} from ${url}`);
+  const data = await res.json();
+  cache.delete(url);
+  if (cache.size >= CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
   }
+  cache.set(url, { ts: Date.now(), data });
+  return { data, cacheAgeSec: 0 };
 }
 
 const round2 = (n) => Math.round(n * 100) / 100;
+
+// Test seam: the module-level response cache is otherwise invisible to unit tests.
+export function resetTvlCache() {
+  cache.clear();
+}
+
+// B-04 strict amount validator: missing, null, empty-string, negative and
+// nonfinite values are REJECTED before conversion — never coerced into a
+// confident zero. Genuine numeric zero passes.
+const validAmount = (v) =>
+  (typeof v === "number" || (typeof v === "string" && v.trim() !== "")) &&
+  Number.isFinite(Number(v)) &&
+  Number(v) >= 0;
+
+// Canonical scored-field bound for TVL answers.
+const validTvl = (v) => validAmount(v) && Number(v) <= 1e13;
+
+function unavailable(msg) {
+  return Object.assign(new Error(msg), { http: 502, status: "unavailable" });
+}
 
 // ---------------------------------------------------------------------------
 // Chain canonicalization — one map serves query parsing, DefiLlama chain
@@ -129,24 +144,32 @@ export function parseTvlQuery(protocolRaw, chainRaw = null) {
   let query = String(protocolRaw ?? "").trim();
   let chain = chainRaw != null && String(chainRaw).trim() !== "" ? String(chainRaw).trim() : null;
 
+  // Malformed address-like tokens are rejected before any extraction.
+  assertNoMalformedAddresses(query);
+
   const addrMatch = query.match(/0x[0-9a-fA-F]{40}/);
   const tokenAddress = addrMatch ? addrMatch[0] : null;
   if (tokenAddress) query = query.replace(addrMatch[0], " ").replace(/\s+/g, " ").trim();
 
-  if (!chain) {
-    const onMatch = query.match(/\bon\s+([a-zA-Z0-9][a-zA-Z0-9\s-]*?)\s*(?:[.,?)]|$)/i);
-    if (onMatch && CHAIN_TOKEN_RE.test(onMatch[1].trim())) {
-      chain = onMatch[1].trim();
-      query = query.replace(onMatch[0], " ").replace(/\s+/g, " ").trim();
-    }
+  let inlineChain = null;
+  const onMatch = query.match(/\bon\s+([a-zA-Z0-9][a-zA-Z0-9\s-]*?)\s*(?:[.,?)]|$)/i);
+  if (onMatch && CHAIN_TOKEN_RE.test(onMatch[1].trim())) {
+    inlineChain = onMatch[1].trim();
+    query = query.replace(onMatch[0], " ").replace(/\s+/g, " ").trim();
   }
-  if (!chain) {
-    const paren = query.match(/\(([^)]+)\)/);
-    if (paren && CHAIN_TOKEN_RE.test(paren[1].trim())) {
-      chain = paren[1].trim();
-      query = query.replace(paren[0], " ").replace(/\s+/g, " ").trim();
-    }
+  const paren = query.match(/\(([^)]+)\)/);
+  if (!inlineChain && paren && CHAIN_TOKEN_RE.test(paren[1].trim())) {
+    inlineChain = paren[1].trim();
+    query = query.replace(paren[0], " ").replace(/\s+/g, " ").trim();
   }
+  // A structured chain and a distinct inline scope conflict — never first-wins.
+  if (chain && inlineChain && canonChain(chain) !== canonChain(inlineChain)) {
+    throw Object.assign(
+      new Error(`conflicting chain scopes: '${chain}' vs inline '${inlineChain}'`),
+      { http: 400 }
+    );
+  }
+  chain = chain || inlineChain;
   return { query, tokenAddress, chain };
 }
 
@@ -190,20 +213,31 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
   const cacheAges = [];
   let providersSucceeded = 0;
 
+  let malformedEntries = 0;
   try {
     const { data: d, cacheAgeSec } = await cachedJson(`${DEXSCREENER_TOKEN_URL}${tokenAddress}`, { timeoutMs: 12000 });
-    providersSucceeded++;
-    cacheAges.push(cacheAgeSec);
-    for (const p of d?.pairs || []) {
-      const liq = Number(p?.liquidity?.usd);
-      if (!Number.isFinite(liq) || liq <= 0) continue;
-      pools.push({
-        chain: p.chainId || "unknown",
-        pairAddress: p.pairAddress || "",
-        liquidityUsd: liq,
-        dex: p.dexId || null,
-        source: "dexscreener",
-      });
+    // Validate the provider array BEFORE counting the provider as a success:
+    // a malformed payload is a failed read, not evidence of zero pools.
+    if (d != null && typeof d === "object" && (d.pairs === null || Array.isArray(d.pairs))) {
+      providersSucceeded++;
+      cacheAges.push(cacheAgeSec);
+      for (const p of d.pairs || []) {
+        if (!validAmount(p?.liquidity?.usd)) {
+          malformedEntries++; // present-but-unreadable liquidity — not a zero
+          continue;
+        }
+        const liq = Number(p.liquidity.usd);
+        if (liq <= 0) continue; // genuine numeric zeros carry no liquidity signal
+        pools.push({
+          chain: p.chainId || "unknown",
+          pairAddress: p.pairAddress || "",
+          liquidityUsd: liq,
+          dex: p.dexId || null,
+          source: "dexscreener",
+        });
+      }
+    } else {
+      malformedEntries++;
     }
   } catch {
     /* DexScreener unavailable; GeckoTerminal may still answer */
@@ -216,19 +250,27 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
         `${GECKO_POOLS_URL}${geckoNet}/tokens/${tokenAddress.toLowerCase()}/pools`,
         { timeoutMs: 12000 }
       );
-      providersSucceeded++;
-      cacheAges.push(cacheAgeSec);
-      for (const item of g?.data || []) {
-        const a = item?.attributes || {};
-        const liq = Number(a.reserve_in_usd);
-        if (!Number.isFinite(liq) || liq <= 0) continue;
-        pools.push({
-          chain: chainCanon,
-          pairAddress: a.address || item.id || "",
-          liquidityUsd: liq,
-          dex: geckoNet,
-          source: "geckoterminal",
-        });
+      if (g != null && typeof g === "object" && Array.isArray(g.data)) {
+        providersSucceeded++;
+        cacheAges.push(cacheAgeSec);
+        for (const item of g.data) {
+          const a = item?.attributes || {};
+          if (!validAmount(a.reserve_in_usd)) {
+            malformedEntries++;
+            continue;
+          }
+          const liq = Number(a.reserve_in_usd);
+          if (liq <= 0) continue;
+          pools.push({
+            chain: chainCanon,
+            pairAddress: a.address || item.id || "",
+            liquidityUsd: liq,
+            dex: geckoNet,
+            source: "geckoterminal",
+          });
+        }
+      } else {
+        malformedEntries++;
       }
     } catch {
       /* GeckoTerminal unavailable */
@@ -236,9 +278,15 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
   }
 
   if (providersSucceeded === 0) {
-    const err = new Error(`DEX pool liquidity unavailable for ${tokenAddress}: all upstream providers failed`);
-    err.http = 502;
-    throw err;
+    throw unavailable(`DEX pool liquidity unavailable for ${tokenAddress}: all upstream providers failed`);
+  }
+  // Malformed-nonempty evidence is NOT a zero: providers answered with pool
+  // entries (or payloads) whose values all failed validation. A source
+  // failure must never read as real zero liquidity.
+  if (pools.length === 0 && malformedEntries > 0) {
+    throw unavailable(
+      `DEX pool liquidity unreadable for ${tokenAddress}: ${malformedEntries} pool record(s) had missing/invalid liquidity values — cannot distinguish from real zero`
+    );
   }
 
   // Dedupe by chain + pair contract address across both indexers.
@@ -255,9 +303,16 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
   const totalUsd = deduped.reduce((s, p) => s + p.liquidityUsd, 0);
   const chainUsd = chainCanon ? filtered.reduce((s, p) => s + p.liquidityUsd, 0) : null;
   const globalUsd = round2(totalUsd);
+  if (!validTvl(globalUsd)) {
+    throw unavailable(`summed DEX liquidity ${globalUsd} for ${tokenAddress} is outside the canonical range [0, 1e13]`);
+  }
   // With a chain filter the requested scope is primary; the all-chain total
-  // is exposed separately as global_tvl_usd.
-  const scopedUsd = chainCanon ? round2(chainUsd) : globalUsd;
+  // is exposed separately as global_tvl_usd. An EMPTY scope is never a scored
+  // zero — the numeric TVL fields stay null while the verdict/confidence
+  // carry the honest "no pools found" signal.
+  const chainEmpty = Boolean(chainCanon) && filtered.length === 0;
+  const globalEmpty = !chainCanon && deduped.length === 0;
+  const scopedUsd = chainEmpty || globalEmpty ? null : chainCanon ? round2(chainUsd) : globalUsd;
   const top = [...filtered]
     .sort((a, b) => b.liquidityUsd - a.liquidityUsd)
     .slice(0, 5)
@@ -272,6 +327,8 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
   let answer;
   if (chainNoPools) {
     answer = `0 DEX pools found for token ${tokenAddress} on ${chain}${deduped.length ? ` (${deduped.length} pool(s) / $${globalUsd.toLocaleString("en-US")} total exist on other chains)` : ""}.`;
+  } else if (noPools) {
+    answer = `No DEX pools found for token ${tokenAddress} across the covered chains; liquidity is unknown, not zero.`;
   } else {
     const chainNote = chainCanon
       ? `; $${round2(chainUsd).toLocaleString("en-US")} of it on ${chain}`
@@ -282,8 +339,8 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
     answer,
     protocol_or_chain: tokenAddress,
     tvl_usd: scopedUsd,
-    global_tvl_usd: globalUsd,
-    chain_tvl_usd: chainUsd == null ? null : round2(chainUsd),
+    global_tvl_usd: globalEmpty ? null : globalUsd,
+    chain_tvl_usd: chainCanon == null ? null : chainEmpty ? null : round2(chainUsd),
     pool_count: filtered.length,
     top_pools: top,
     as_of: asOf,
@@ -310,9 +367,18 @@ async function chainTvl(query, asOf) {
   if (!matches.length) return null;
   // DefiLlama lists alias rows (e.g. a zero-TVL "Optimism" next to "OP Mainnet");
   // the row carrying real TVL is the honest answer.
-  matches.sort((a, b) => (Number(b?.tvl) || 0) - (Number(a?.tvl) || 0));
+  matches.sort((a, b) => (validTvl(b?.tvl) ? Number(b.tvl) : -1) - (validTvl(a?.tvl) ? Number(a.tvl) : -1));
   const entry = matches[0];
-  const tvl = round2(Number(entry.tvl) || 0);
+  // Missing, null, negative, empty, non-finite or out-of-bounds TVL is
+  // unavailable data — never coerced into a "verified" zero. An explicit
+  // numeric zero stays a genuine zero.
+  if (!validTvl(entry.tvl)) {
+    throw Object.assign(
+      new Error(`DefiLlama chain entry '${entry.name}' carries no valid TVL figure (got ${JSON.stringify(entry.tvl)})`),
+      { http: 502, status: "unavailable" }
+    );
+  }
+  const tvl = round2(Number(entry.tvl));
   const answer = `${entry.name} has $${tvl.toLocaleString("en-US")} in DeFi TVL (DefiLlama chain listing).`;
   return {
     answer,
@@ -427,10 +493,19 @@ async function protocolTvl(query, chain, asOf) {
   const cacheAgeSec = Math.max(listAge, detailAge);
 
   const cleanChainTvls = extractCleanChainTvls(data?.currentChainTvls);
-  const tvlTail = Array.isArray(data?.tvl) ? data.tvl[data.tvl.length - 1] : null;
-  let globalTvlUsd = Number(tvlTail?.totalLiquidityUSD);
-  if (!Number.isFinite(globalTvlUsd) || globalTvlUsd < 0) {
-    globalTvlUsd = Object.values(cleanChainTvls).reduce((s, v) => s + (Number(v) || 0), 0);
+  const tvlTail = Array.isArray(data?.tvl) && data.tvl.length ? data.tvl[data.tvl.length - 1] : null;
+  // B-04: only an explicit, valid global tail is scored. Missing, null,
+  // empty-string, negative or nonfinite coverage is unavailable — NEVER
+  // reconstructed by summing chain records of unknown completeness, and never
+  // coerced to zero. A genuine numeric zero tail is a real answer.
+  if (!validAmount(tvlTail?.totalLiquidityUSD)) {
+    throw unavailable(
+      `DefiLlama protocol '${targetSlug}' detail is missing a valid global TVL figure (totalLiquidityUSD tail unreadable) — cannot distinguish from real zero`
+    );
+  }
+  const globalTvlUsd = Number(tvlTail.totalLiquidityUSD);
+  if (!validTvl(globalTvlUsd)) {
+    throw unavailable(`DefiLlama protocol '${targetSlug}' TVL ${globalTvlUsd} is outside the canonical range [0, 1e13]`);
   }
   const globalRounded = round2(globalTvlUsd);
 
@@ -444,13 +519,20 @@ async function protocolTvl(query, chain, asOf) {
     matchedChain = Object.keys(cleanChainTvls).find((k) => canonChain(k) === chainCanon) || null;
     if (matchedChain) {
       // The requested scope is the primary scored field; the global total is
-      // preserved separately.
-      chainTvlUsd = round2(cleanChainTvls[matchedChain]);
+      // preserved separately. The scoped value must itself be a valid amount
+      // inside the canonical range — a malformed scoped record is unavailable.
+      if (!validTvl(cleanChainTvls[matchedChain])) {
+        throw unavailable(
+          `DefiLlama chain TVL for ${data?.name || targetSlug} on '${matchedChain}' is missing/invalid — cannot distinguish from real zero`
+        );
+      }
+      chainTvlUsd = round2(Number(cleanChainTvls[matchedChain]));
       answer = `${data?.name || targetSlug} TVL on ${matchedChain} is $${chainTvlUsd.toLocaleString("en-US")} (global ${data?.name || targetSlug} TVL across all chains: $${globalRounded.toLocaleString("en-US")}) (DefiLlama).`;
     } else {
-      // No listing for this chain is not proof of zero deployment — report it
-      // honestly instead of claiming a verified zero.
-      chainTvlUsd = 0;
+      // No listing for this chain is not proof of zero deployment — the scope
+      // is unknown, so the scored fields stay null rather than claiming a
+      // verified zero.
+      chainTvlUsd = null;
       verdict = "chain_not_listed";
       confidence = 0.7;
       answer = `no DefiLlama TVL entry found for ${data?.name || targetSlug} on '${chain}' (global ${data?.name || targetSlug} TVL: $${globalRounded.toLocaleString("en-US")}).`;

@@ -2,7 +2,7 @@
 // Contrast documented in telegraphprotocol/bounties#243: rank-1 gas incumbent answers
 // with HTML error pages and still bills the caller.
 
-import { rpcQuorum, rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
+import { requestSignal, rpcQuorum, rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
 
 export const GAS_CHAINS = {
   ethereum: ["https://ethereum-rpc.publicnode.com", "https://rpc.mevblocker.io", "https://eth.drpc.org"],
@@ -158,13 +158,10 @@ async function nativeSpotUsd(symbol) {
   const cached = spotCache.get(symbol);
   if (cached && Date.now() - cached.ts < SPOT_TTL_MS) return cached.price;
   try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 3500);
     const res = await fetch(`https://api.coinbase.com/v2/prices/${symbol}-USD/spot`, {
-      signal: ctrl.signal,
+      signal: requestSignal(3500),
       headers: { accept: "application/json", "user-agent": USER_AGENT },
     });
-    clearTimeout(t);
     if (!res.ok) return null;
     const body = await res.json();
     const price = Number(body?.data?.amount);
@@ -191,38 +188,51 @@ export async function gasPrice(chainRaw) {
   const weiSamples = quorumHits.map((h) => BigInt(h.result)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const quorum = computeQuorumConfidence(weiSamples);
   const medianWei = quorum.median_wei;
-  const gasGwei = round6(Number(medianWei) / WEI_PER_GWEI);
-  const transferNative = round9((gasGwei * 21000) / 1e9);
-  const transferFeeUsd = spotUsd != null ? round6((gasGwei * 21000 * spotUsd) / 1e9) : null;
+  // M-03: derive everything from UNROUNDED wei — a 100-wei price is 1e-7 gwei,
+  // never rounded down to a "free" zero. Exact float division of the integer
+  // wei count keeps tiny L2 prices visible.
+  const gasGwei = Number(medianWei) / 1e9;
+  const transferNative = Number(medianWei * 21000n) / 1e18;
+  const transferFeeUsd = spotUsd != null ? (Number(medianWei * 21000n) / 1e18) * spotUsd : null;
 
   const blk = blockRes?.result || null;
   const blockNumber = blk?.number ? Number(BigInt(blk.number)) : null;
   const blockHash = blk?.hash || null;
-  const blockBaseFeeGwei = blk?.baseFeePerGas ? round6(Number(BigInt(blk.baseFeePerGas)) / WEI_PER_GWEI) : null;
+  const blockBaseFeeGwei = blk?.baseFeePerGas ? Number(BigInt(blk.baseFeePerGas)) / WEI_PER_GWEI : null;
 
   let baseFeeGwei = blockBaseFeeGwei;
   let priorityFeeGwei = null;
   let maxFeeGwei = null;
   if (feeRes?.result) {
     const baseFees = (feeRes.result.baseFeePerGas || []).map((h) => Number(BigInt(h)) / WEI_PER_GWEI);
-    if (baseFeeGwei == null && baseFees.length) baseFeeGwei = round6(baseFees[baseFees.length - 1]);
+    if (baseFeeGwei == null && baseFees.length) baseFeeGwei = baseFees[baseFees.length - 1];
     const prioritySamples = (feeRes.result.reward || []).flat().map((h) => Number(BigInt(h)) / WEI_PER_GWEI);
     if (prioritySamples.length) {
-      priorityFeeGwei = round6(prioritySamples.sort((a, b) => a - b)[Math.floor(prioritySamples.length / 2)]);
+      priorityFeeGwei = prioritySamples.sort((a, b) => a - b)[Math.floor(prioritySamples.length / 2)];
     }
   }
   if (baseFeeGwei != null && priorityFeeGwei != null) {
-    maxFeeGwei = round6(baseFeeGwei * 2 + priorityFeeGwei);
+    maxFeeGwei = baseFeeGwei * 2 + priorityFeeGwei;
   }
 
+  // Canonical scored-field bound: gas outside [0, 100000] gwei cannot be a
+  // legitimate schema answer.
+  if (!Number.isFinite(gasGwei) || gasGwei < 0 || gasGwei > 100000) {
+    throw Object.assign(
+      new Error(`median gas price ${gasGwei} gwei on ${chain} is outside the canonical range [0, 100000]`),
+      { http: 502 }
+    );
+  }
   const asOf = new Date().toISOString();
-  const blockClause = blockNumber != null ? ` at block ${blockNumber}` : "";
+  // The block read is independent of the price samples — approximate context,
+  // never the exact observation height.
+  const blockClause = blockNumber != null ? ` near block ${blockNumber} (approximate context)` : "";
   const usdClause = transferFeeUsd != null ? `; 21k-gas transfer ~$${transferFeeUsd} USD (${transferNative} ${meta.native})` : "";
   const answer = `Current gas price on ${meta.label} (${chain}): ${gasGwei} gwei${blockClause}${usdClause}.`;
 
   const feeNote =
     baseFeeGwei != null && (baseFeeGwei > 0 || chain !== "bsc")
-      ? `Base fee ${baseFeeGwei} gwei, priority ${priorityFeeGwei ?? 0} gwei.`
+      ? `Base fee ${baseFeeGwei} gwei, priority ${priorityFeeGwei != null ? `${priorityFeeGwei} gwei` : "unknown (fee history unavailable)"}.`
       : `Legacy gas pricing (no EIP-1559 burn base fee).`;
   const peerNote =
     quorum.sources_responded <= 1

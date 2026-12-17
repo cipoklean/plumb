@@ -19,10 +19,17 @@ const FAR_FUTURE = 2n ** 64n - 1n;
 
 export function normalizeValidatorId(rawId) {
   const s = String(rawId ?? "").trim().replace(/^#/, "");
-  if (/^\d+$/.test(s) || /^0x[0-9a-fA-F]{96}$/.test(s)) return s;
-  // The node's request builder has sent an index as 1.731581e+06. That is still index 1731581.
-  const n = Number(s);
-  if (s !== "" && Number.isInteger(n) && n >= 0 && n <= 1e10) return String(n);
+  if (/^0x[0-9a-fA-F]{96}$/.test(s)) return s.toLowerCase(); // pubkeys preserved verbatim (lowercased hex)
+  // Indices are bounded by the schema maximum 1,000,000,000 — enforced AFTER
+  // all numeric normalizations (incl. scientific notation like 1.731581e+06,
+  // which the node's request builder has sent for index 1731581).
+  // Decimal digits, or DECIMAL scientific notation only — never hex strings
+  // ("0x123" is not an index) or arbitrary numeric junk.
+  if (/^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(s)) {
+    const n = Number(s);
+    if (Number.isInteger(n) && n >= 0 && n <= 1e9) return String(n);
+    return null;
+  }
   return null;
 }
 
@@ -53,8 +60,38 @@ export async function validatorPerformance(rawId, { chain = "ethereum" } = {}) {
   }
 
   const v = d.validator || {};
+  // Identity check: the beacon node must answer for the validator we asked
+  // about — never trust a mismatched record.
+  const askedPubkey = /^0x[0-9a-fA-F]{96}$/.test(id);
+  if (askedPubkey) {
+    if (String(v.pubkey || "").toLowerCase() !== id.toLowerCase()) {
+      throw Object.assign(new Error(`beacon response pubkey ${v.pubkey} does not match requested ${id}`), { http: 502 });
+    }
+  } else if (String(d.index) !== String(Number(id))) {
+    throw Object.assign(new Error(`beacon response index ${d.index} does not match requested validator ${id}`), { http: 502 });
+  }
+  if (!((typeof d.index === "string" && /^\d+$/.test(d.index)) || typeof d.index === "number") ||
+      !Number.isSafeInteger(Number(d.index)) || Number(d.index) < 0 || Number(d.index) > 1e9) {
+    throw Object.assign(new Error(`invalid validator index '${d.index}' in beacon response`), { http: 502 });
+  }
+  // Canonical numeric validation: real unsigned-integer shapes only — digit
+  // strings or integers, never floats/fractions/blank/null — checked BEFORE
+  // any coercion builds a scored field.
+  const unsigned = (x) =>
+    ((typeof x === "string" && /^\d+$/.test(x)) || typeof x === "number") &&
+    Number.isSafeInteger(Number(x)) &&
+    Number(x) >= 0;
+  if (!unsigned(d.balance)) {
+    throw Object.assign(new Error(`invalid balance '${d.balance}' in beacon response`), { http: 502 });
+  }
+  if (!unsigned(v.effective_balance) || Number(v.effective_balance) > 2.1e12) {
+    throw Object.assign(new Error(`effective_balance ${v.effective_balance} outside canonical range [0, 2100000000000]`), { http: 502 });
+  }
   const balanceGwei = Number(d.balance);
   const effectiveGwei = Number(v.effective_balance);
+  if (typeof v.slashed !== "boolean" || typeof d.status !== "string" || !d.status) {
+    throw Object.assign(new Error("beacon response missing slashed/status fields"), { http: 502 });
+  }
   const balanceEth = round6(balanceGwei / GWEI_PER_ETH);
   const effectiveEth = round6(effectiveGwei / GWEI_PER_ETH);
   const headSlot = headRes?.json?.data?.header?.message?.slot ? Number(headRes.json.data.header.message.slot) : null;
@@ -79,7 +116,7 @@ export async function validatorPerformance(rawId, { chain = "ethereum" } = {}) {
     validatorType !== "regular"
       ? `withdrawal credentials type 0x02 (compounding/consolidated${execAddr ? `, execution address ${execAddr}` : ""})`
       : `withdrawal credentials type ${(wc || "").slice(0, 4)}${execAddr ? ` (execution address ${execAddr})` : ""}`;
-  const reason = `Validator ${d.index} on Ethereum mainnet: status ${d.status}, ${v.slashed ? "slashed yes" : "slashed no"}, effective balance ${effectiveEth} ETH (${effectiveGwei} gwei), balance ${balanceEth} ETH (${balanceGwei} gwei), activation epoch ${actEpoch ?? "pending"}, exit epoch ${exitEpoch ?? "none"}, ${credNote}, head slot ${headSlot ?? "head"}.`;
+  const reason = `Validator ${d.index} on Ethereum mainnet: status ${d.status}, ${v.slashed ? "slashed yes" : "slashed no"}, effective balance ${effectiveEth} ETH (${effectiveGwei} gwei), balance ${balanceEth} ETH (${balanceGwei} gwei), activation epoch ${actEpoch ?? "pending"}, exit epoch ${exitEpoch ?? "none"}, ${credNote}, head slot ${headSlot != null ? `${headSlot} (approximate — independently fetched head)` : "head"}.`;
 
   return {
     answer,
@@ -98,6 +135,7 @@ export async function validatorPerformance(rawId, { chain = "ethereum" } = {}) {
     withdrawal_address: execAddr,
     validator_type: validatorType,
     head_slot: headSlot,
+    head_slot_approximate: true,
     as_of: asOf,
     source: url,
     evidence_sha256: evidenceHash(json),
