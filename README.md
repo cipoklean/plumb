@@ -11,7 +11,7 @@
 > cross-source correctness harness anyone can re-run.
 
 - **Track:** Hackathon Season II, Track 01 (Miners / Supply)
-- **Version:** `v0.3.1`
+- **Version:** `v0.3.2`
 - **Active Registration:** **`Reg #6355`** / slug **`plumbline-chain`** (`activation_status: active`, `routable: true`, `warnings: None`, wallet `0x51b0228bd9B8BF78CEDB11Cb485BA9F80cCf4655`)
 - **Active Intents (5):** `VALIDATOR_PERFORMANCE_VERIFY_GENERAL`, `GAS_PRICE_GENERAL`, `TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL`, `WALLET_BALANCE_CHECK_GENERAL`, `TVL_LOOKUP_GENERAL` *(HTTP `/v1/token-holders` is also implemented and tested locally, intentionally left undeclared on `#6355`)*
 - **Live Public Endpoint:** `https://hermes-node.tail007e79.ts.net:8443`
@@ -116,7 +116,7 @@ node scripts/benchmark.mjs --telegraph --active-only --vs-market --write --miner
 
 ## Engineering Highlights (Verified)
 
-- **Live Active Miner (`Reg #6355` / `plumbline-chain`, v0.3.1 — 5 active intents):**
+- **Live Active Miner (`Reg #6355` / `plumbline-chain`, v0.3.2 — 5 active intents):**
   - Registration tx: `0x0062d5b4e5df9c8cdd984ee19d64b3838bd3a9739a7842678b055960e1561491` (Sepolia block `12287526`)
   - 3-intent expansion (`updateMiner`) tx: `0xd16bf5254de3cad263da6306662d1e93d0bd772ed085a620d4ce75cb6021fd47` (Sepolia block `12287598`); descriptor extended to 5 intents (`WALLET_BALANCE_CHECK_GENERAL`, `TVL_LOOKUP_GENERAL` added) in v0.3.x
   - Node status: `activation_status: "active"`, `warnings: None`; declared intents: Validator, Gas, Token Supply, Wallet Balance, TVL
@@ -124,7 +124,7 @@ node scripts/benchmark.mjs --telegraph --active-only --vs-market --write --miner
 - **Zero npm dependencies:** standard-library Node.js 20+ (`node:http`, `node:crypto`, `fetch`, `node:test`).
 - **Compact non-truncated responses (<950 chars):** scored fields appear at chars 170–244 so every answer fits completely inside MiniCheck's 512-token scoring window.
 - **Test & sustained reliability counts:**
-  - `npm test`: **27/27** offline behavioral unit tests pass
+  - `npm test`: **30/30** offline behavioral unit tests pass
   - `npm run evalsim`: **28/28** live endpoint cases pass across 7+ chains (plus 9/9 additional gas chains live-tested)
   - Static ERC-20 registry on-chain verification: **55/55** contracts verified live
   - 4-hourly cron (`evidence/correctness-log.md`): **148/149 (99.3%)** verified across 13 independent timestamped runs (Dec 5–8)
@@ -149,7 +149,7 @@ plumb/
 │   ├── preflight.mjs   — Mission 14 PASS/HOLD/REJECT preflight CLI (--direct / --telegraph)
 │   └── benchmark.mjs   — Ground-truth & live Telegraph comparative benchmark runner
 ├── test/
-│   ├── unit.test.mjs   — 27 offline unit tests
+│   ├── unit.test.mjs   — 30 offline unit tests
 │   ├── eval-sim.mjs    — 28-case live endpoint validation simulation
 │   └── self-test.mjs   — 12-case independent second-source correctness audit (4h cron)
 ├── evidence/
@@ -163,7 +163,7 @@ plumb/
 ## Local Development & Verification
 
 ```bash
-npm test              # 27 offline unit tests
+npm test              # 30 offline unit tests
 npm run evalsim       # 28-case live endpoint validation simulation (server must be running)
 npm run preflight:demo # 4-scenario Mission 14 preflight gate demo
 npm run selftest      # 12-case cross-source correctness audit (appends evidence/correctness-log.md)

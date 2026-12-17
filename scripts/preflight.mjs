@@ -110,18 +110,21 @@ async function createTransport({ mode, baseUrl, miner }) {
   }
   const purse = await import(pathToFileURL(DEFAULT_PURSE).href);
   return async (intent, params, why) => {
-    const res = await purse.ask({ intent, params, why, miner });
+    const res = await purse.ask({ intent, params, why, miner: miner || undefined });
     const rcpt = res?.receipt || {};
     const raw = res?.result ?? res?.answer ?? res;
     const parsed = typeof raw === "string" ? safeJson(raw) : raw;
     const inner = parsed?.data && typeof parsed.data === "object" ? { ...parsed, ...parsed.data } : parsed;
     const payload = inner && typeof inner === "object" ? inner : { signal_status: "ok", answer: String(raw) };
     if (!payload.signal_status && !payload.error) payload.signal_status = "ok";
+    // Missing/unknown cost stays null — never coerced to 0. Miner id and
+    // receipt record what actually answered, not what was requested.
+    const costRaw = rcpt.cost_usd ?? res?.cost_usd;
     return {
       data: payload,
-      cost_usd: Number(rcpt.cost_usd ?? res?.cost_usd ?? 0),
-      miner_id: rcpt.miner_id || miner || "auto",
-      receipt: rcpt.receipt_hash || rcpt.signal_hash || null,
+      cost_usd: costRaw == null ? null : Number(costRaw),
+      miner_id: rcpt.miner_id ?? res?.miner_id ?? payload.miner_id ?? null,
+      receipt: rcpt.receipt_hash || rcpt.signal_hash || res?.receipt_hash || res?.signal_hash || null,
       mode: "telegraph",
     };
   };
@@ -129,6 +132,15 @@ async function createTransport({ mode, baseUrl, miner }) {
 
 function safeJson(s) {
   try { return JSON.parse(s); } catch { return null; }
+}
+
+// Total spend across the checks that actually ran. A ran check with unknown
+// cost makes the total unknown (null) rather than silently under-reporting;
+// a check that never ran contributes nothing.
+function sumCosts(...results) {
+  const ran = results.filter(Boolean);
+  if (ran.some((r) => r.cost_usd == null)) return null;
+  return +ran.reduce((a, r) => a + r.cost_usd, 0).toFixed(6);
 }
 
 export async function runValidatorPreflight(validatorIndex, opts) {
@@ -140,7 +152,7 @@ export async function runValidatorPreflight(validatorIndex, opts) {
     kind: "validator_preflight",
     target: { validator_index: validatorIndex, chain: "ethereum" },
     ...verdict,
-    total_cost_usd: +(vRes.cost_usd + gRes.cost_usd).toFixed(6),
+    total_cost_usd: sumCosts(vRes, gRes),
     checks: [
       { intent: "VALIDATOR_PERFORMANCE_VERIFY_GENERAL", miner_id: vRes.miner_id, cost_usd: vRes.cost_usd, receipt: vRes.receipt, evidence_sha256: vRes.data?.evidence_sha256 || null, source: vRes.data?.source || vRes.data?.ground_truth_source || null, status: vRes.data?.signal_status },
       { intent: "GAS_PRICE_GENERAL", miner_id: gRes.miner_id, cost_usd: gRes.cost_usd, receipt: gRes.receipt, evidence_sha256: gRes.data?.evidence_sha256 || null, source: gRes.data?.source || gRes.data?.ground_truth_source || null, status: gRes.data?.signal_status },
@@ -151,24 +163,49 @@ export async function runValidatorPreflight(validatorIndex, opts) {
 export async function runTokenPreflight(token, chain, opts) {
   const call = await createTransport(opts);
   const sRes = await call("TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL", { token: `${token} on ${chain}` }, `token supply preflight for ${token} on ${chain}`);
-  const hRes = await call("TOKEN_HOLDER_COUNT_GENERAL", { token, chain }, `token holder preflight for ${token} on ${chain}`);
+  // TOKEN_HOLDER_COUNT_GENERAL is NOT a declared intent on the registered
+  // plumbline-chain miner (#6355) — Telegraph mode may only exercise the 5
+  // declared intents, so the holder leg is skipped there and decideToken
+  // fails closed to HOLD. --direct still uses the local /v1/token-holders
+  // endpoint, which performs no intent purchase.
+  const hRes =
+    opts.mode === "direct"
+      ? await call("TOKEN_HOLDER_COUNT_GENERAL", { token, chain }, `token holder preflight for ${token} on ${chain}`)
+      : null;
   const gRes = await call("GAS_PRICE_GENERAL", { chain }, `${chain} gas preflight for ${token}`);
-  const verdict = decideToken({ supply: sRes.data, holders: hRes.data, gas: gRes.data, minHolders: opts.minHolders, maxGasGwei: opts.maxGasGwei });
+  const verdict = decideToken({
+    supply: sRes.data,
+    holders: hRes
+      ? hRes.data
+      : { signal_status: "error", error: "TOKEN_HOLDER_COUNT_GENERAL is not a declared intent on plumbline-chain (#6355); holder check unavailable in telegraph mode" },
+    gas: gRes.data,
+    minHolders: opts.minHolders,
+    maxGasGwei: opts.maxGasGwei,
+  });
+  const checkEntry = (intent, r) => ({
+    intent,
+    miner_id: r.miner_id,
+    cost_usd: r.cost_usd,
+    receipt: r.receipt,
+    evidence_sha256: r.data?.evidence_sha256 || null,
+    source: r.data?.source || r.data?.ground_truth_source || null,
+    status: r.data?.signal_status,
+  });
   return {
     kind: "token_preflight",
     target: { token, chain },
     ...verdict,
-    total_cost_usd: +(sRes.cost_usd + hRes.cost_usd + gRes.cost_usd).toFixed(6),
+    total_cost_usd: sumCosts(sRes, hRes, gRes),
     checks: [
-      { intent: "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL", miner_id: sRes.miner_id, cost_usd: sRes.cost_usd, receipt: sRes.receipt, evidence_sha256: sRes.data?.evidence_sha256 || null, source: sRes.data?.source || sRes.data?.ground_truth_source || null, status: sRes.data?.signal_status },
-      { intent: "TOKEN_HOLDER_COUNT_GENERAL", miner_id: hRes.miner_id, cost_usd: hRes.cost_usd, receipt: hRes.receipt, evidence_sha256: hRes.data?.evidence_sha256 || null, source: hRes.data?.source || hRes.data?.ground_truth_source || null, status: hRes.data?.signal_status },
-      { intent: "GAS_PRICE_GENERAL", miner_id: gRes.miner_id, cost_usd: gRes.cost_usd, receipt: gRes.receipt, evidence_sha256: gRes.data?.evidence_sha256 || null, source: gRes.data?.source || gRes.data?.ground_truth_source || null, status: gRes.data?.signal_status },
+      checkEntry("TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL", sRes),
+      ...(hRes ? [checkEntry("TOKEN_HOLDER_COUNT_GENERAL", hRes)] : []),
+      checkEntry("GAS_PRICE_GENERAL", gRes),
     ],
   };
 }
 
 function parseArgs(argv) {
-  const out = { mode: "direct", baseUrl: DEFAULT_BASE, miner: "plumbline", maxGasGwei: 500, minHolders: 1000, demo: false };
+  const out = { mode: "direct", baseUrl: DEFAULT_BASE, miner: null, minerSet: false, maxGasGwei: 500, minHolders: 1000, demo: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--telegraph") out.mode = "telegraph";
@@ -177,11 +214,14 @@ function parseArgs(argv) {
     else if (a === "--validator") out.validator = argv[++i];
     else if (a === "--token") out.token = argv[++i];
     else if (a === "--chain") out.chain = argv[++i];
-    else if (a === "--miner") out.miner = argv[++i];
+    else if (a === "--miner") { out.miner = argv[++i]; out.minerSet = true; }
     else if (a === "--base-url") out.baseUrl = argv[++i];
     else if (a === "--max-gas-gwei") out.maxGasGwei = Number(argv[++i]);
     else if (a === "--min-holders") out.minHolders = Number(argv[++i]);
   }
+  // Registered miner slug defaults to plumbline-chain in direct mode; ranked
+  // (telegraph auto-route) mode stays unpinned unless --miner was explicit.
+  if (!out.minerSet) out.miner = out.mode === "direct" ? "plumbline-chain" : null;
   return out;
 }
 
@@ -200,7 +240,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   } else if (args.token != null) {
     console.log(JSON.stringify(await runTokenPreflight(args.token, args.chain || "ethereum", args), null, 2));
   } else {
-    console.error("Usage: node scripts/preflight.mjs --demo | --validator <index> | --token <sym|0x> --chain <chain> [--direct|--telegraph] [--miner plumbline]");
+    console.error("Usage: node scripts/preflight.mjs --demo | --validator <index> | --token <sym|0x> --chain <chain> [--direct|--telegraph] [--miner plumbline-chain]");
     process.exit(1);
   }
 }

@@ -3,6 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { epochOrNull, normalizeValidatorId } from "../src/beacon.mjs";
 import { normalizeGasChain, computeQuorumConfidence, round6 } from "../src/gas.mjs";
 import {
@@ -17,7 +19,7 @@ import {
   TOKENS,
 } from "../src/token.mjs";
 import { ensNamehash, keccak256Hex, isValidEvmAddress, validateEnsName, extractWalletParamsFromQuery } from "../src/wallet.mjs";
-import { extractCleanChainTvls, parseTvlQuery, resolveProtocolSlug } from "../src/tvl.mjs";
+import { extractCleanChainTvls, parseTvlQuery, resolveProtocolSlug, tvlLookup } from "../src/tvl.mjs";
 import { evidenceHash } from "../src/rpc.mjs";
 import { decideValidator, decideToken } from "../scripts/preflight.mjs";
 
@@ -283,6 +285,33 @@ test("extractWalletParamsFromQuery never reuses the wallet address as the token"
   assert.equal(ens.token, "USDC");
 });
 
+test("extractWalletParamsFromQuery masks .eth subjects before chain scan and rejects ambiguity", () => {
+  // The .eth subject must never leak ".eth" into the chain scan: "on Base"
+  // wins and chain is "Base", not "eth".
+  const p = extractWalletParamsFromQuery("USDC balance of vitalik.eth on Base");
+  assert.deepEqual(p, { address: "vitalik.eth", chain: "Base", token: "USDC" });
+
+  // A malformed .eth token is captured INTACT so validateEnsName rejects it
+  // with http 400 downstream — never silently trimmed to "bad.eth".
+  const bad = extractWalletParamsFromQuery("check malformed..bad.eth on ethereum");
+  assert.equal(bad.address, "malformed..bad.eth");
+  assert.equal(bad.chain, "ethereum");
+  assert.throws(() => validateEnsName(bad.address), (e) => e.http === 400);
+
+  // Two distinct canonical chains in one "on ..." phrase -> http 400.
+  assert.throws(
+    () =>
+      extractWalletParamsFromQuery(
+        "balance of 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 on Base and Arbitrum"
+      ),
+    (e) => {
+      assert.equal(e.http, 400);
+      assert.match(e.message, /ambiguous conflicting chains/);
+      return true;
+    }
+  );
+});
+
 test("validateEnsName accepts well-formed .eth names and rejects malformed input", () => {
   assert.equal(validateEnsName("vitalik.eth"), "vitalik.eth");
   assert.equal(validateEnsName("VITALIK.ETH"), "vitalik.eth");
@@ -470,7 +499,7 @@ test("server.mjs records safe error codes and excludes /health from stats", () =
   const rs = src.match(/function recordStat\([^)]*\) \{[\s\S]*?\n\}/);
   assert.ok(rs, "recordStat not found");
   assert.ok(rs[0].includes('"/health"'), "recordStat must exclude /health");
-  assert.ok(src.includes('version: "0.3.1"'));
+  assert.ok(src.includes('version: "0.3.2"'));
 });
 
 test("validator id: plain, float and exponent forms of an integer are accepted; anything else is refused", () => {
@@ -482,4 +511,81 @@ test("validator id: plain, float and exponent forms of an integer are accepted; 
   assert.equal(normalizeValidatorId("-3"), null);
   assert.equal(normalizeValidatorId("abc"), null);
   assert.equal(normalizeValidatorId(""), null);
+});
+
+test("/v1/token-supply refuses cross-chain aggregate via ?query= exactly like ?token=", async () => {
+  const port = 18777;
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const child = spawn(process.execPath, ["src/server.mjs"], {
+    cwd: root,
+    env: { ...process.env, PORT: String(port), HOST: "127.0.0.1" },
+    stdio: "ignore",
+  });
+  try {
+    let up = false;
+    for (let i = 0; i < 60 && !up; i++) {
+      try {
+        const r = await fetch(`http://127.0.0.1:${port}/health`);
+        if (r.ok) up = true;
+      } catch { /* not up yet */ }
+      if (!up) await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.ok(up, "plumb server did not start for token-supply guard test");
+
+    const viaQuery = await (
+      await fetch(`http://127.0.0.1:${port}/v1/token-supply?query=USDC+across+all+chains`)
+    ).json();
+    const viaToken = await (
+      await fetch(`http://127.0.0.1:${port}/v1/token-supply?token=USDC+across+all+chains`)
+    ).json();
+    assert.equal(viaQuery.signal_status, "error");
+    assert.equal(viaToken.signal_status, "error");
+    assert.match(viaQuery.error, /cross-chain aggregate supply/);
+    // The raw-query guard must produce the identical refusal as the token param.
+    assert.equal(viaQuery.error, viaToken.error);
+  } finally {
+    child.kill("SIGTERM");
+  }
+});
+
+test("tokenPoolTvl judges emptiness in the requested scope, not globally", async () => {
+  const addr = "0x" + "ab".repeat(20);
+  const addr2 = "0x" + "cd".repeat(20);
+  const realFetch = globalThis.fetch;
+  const jsonRes = (obj) =>
+    new Response(JSON.stringify(obj), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    // Pools exist on Solana only; a scoped "ethereum" ask must report
+    // chain_no_pools_found / 0.6 — never verified / 0.95.
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes("api.dexscreener.com")) {
+        return jsonRes({
+          pairs: [{ chainId: "solana", pairAddress: "So1PairAddr", liquidity: { usd: "123.45" }, dexId: "raydium" }],
+        });
+      }
+      if (u.includes("api.geckoterminal.com")) return jsonRes({ data: [] });
+      return realFetch(url);
+    };
+    const scoped = await tvlLookup(addr, "ethereum");
+    assert.equal(scoped.verdict, "chain_no_pools_found");
+    assert.equal(scoped.confidence, 0.6);
+    assert.equal(scoped.pool_count, 0);
+    assert.equal(scoped.tvl_usd, 0);
+    assert.equal(scoped.global_tvl_usd, 123.45);
+    assert.match(scoped.answer, /0 DEX pools found/);
+
+    // Unscoped ask with zero pools anywhere keeps no_pools_found / 0.6.
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes("api.dexscreener.com")) return jsonRes({ pairs: [] });
+      return realFetch(url);
+    };
+    const glob = await tvlLookup(addr2, null);
+    assert.equal(glob.verdict, "no_pools_found");
+    assert.equal(glob.confidence, 0.6);
+    assert.equal(glob.pool_count, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

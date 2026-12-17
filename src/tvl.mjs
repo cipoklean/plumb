@@ -264,11 +264,20 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
     .map((p) => ({ chain: p.chain, pair_address: p.pairAddress, liquidity_usd: round2(p.liquidityUsd), dex: p.dex }));
 
   const sources = [...new Set(deduped.map((p) => p.source))].join("+") || "none";
-  const chainNote = chainCanon
-    ? `; $${round2(chainUsd).toLocaleString("en-US")} of it on ${chain}`
-    : "";
-  const answer = `Token ${tokenAddress} has $${globalUsd.toLocaleString("en-US")} total DEX liquidity across ${deduped.length} pool(s)${chainNote}.`;
-  const noPools = deduped.length === 0;
+  // Emptiness is judged in the REQUESTED scope: a chain filter that matches
+  // zero pools is chain_no_pools_found even when other chains have pools.
+  const chainNoPools = Boolean(chainCanon) && filtered.length === 0;
+  const noPools = !chainCanon && deduped.length === 0;
+  const emptyScope = chainNoPools || noPools;
+  let answer;
+  if (chainNoPools) {
+    answer = `0 DEX pools found for token ${tokenAddress} on ${chain}${deduped.length ? ` (${deduped.length} pool(s) / $${globalUsd.toLocaleString("en-US")} total exist on other chains)` : ""}.`;
+  } else {
+    const chainNote = chainCanon
+      ? `; $${round2(chainUsd).toLocaleString("en-US")} of it on ${chain}`
+      : "";
+    answer = `Token ${tokenAddress} has $${globalUsd.toLocaleString("en-US")} total DEX liquidity across ${deduped.length} pool(s)${chainNote}.`;
+  }
   return {
     answer,
     protocol_or_chain: tokenAddress,
@@ -281,8 +290,8 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
     source: sources,
     cache_age_sec: cacheAges.length ? Math.max(...cacheAges) : 0,
     evidence_sha256: evidenceHash({ tokenAddress, chain, pools: deduped.map((p) => [p.chainCanon, p.pairAddress, round2(p.liquidityUsd)]) }),
-    verdict: noPools ? "no_pools_found" : "verified",
-    confidence: noPools ? 0.6 : 0.95,
+    verdict: chainNoPools ? "chain_no_pools_found" : noPools ? "no_pools_found" : "verified",
+    confidence: emptyScope ? 0.6 : 0.95,
     reason: `Summed finite positive liquidity.usd across ${deduped.length} deduplicated DEX pool(s) from ${sources}${chainCanon ? `, filtered to chain '${chain}'` : ""}; ${providersSucceeded} upstream provider(s) responded.`,
   };
 }

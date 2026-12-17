@@ -289,8 +289,24 @@ const UNSUPPORTED_CHAINS = new Set([
   "celo", "blast", "sei", "berachain", "hyperliquid", "monad", "unichain",
 ]);
 
-const AGGREGATE_SCOPE_RE =
+export const AGGREGATE_SCOPE_RE =
   /\b(across\s+all\s+chains|all\s+chains|total\s+across\s+chains|multi[- ]?chain|combined\s+across|aggregate\s+supply|global\s+circulating)\b/i;
+
+/**
+ * Throw http 400 when a raw query/token string asks for a cross-chain
+ * aggregate supply. Exported so server routes can run the guard BEFORE any
+ * query preprocessing strips the aggregate phrase away.
+ */
+export function assertSingleChainScope(raw) {
+  const s = String(raw || "");
+  if (AGGREGATE_SCOPE_RE.test(s)) {
+    const err = new Error(
+      `cross-chain aggregate supply requested ('${s}'); this endpoint verifies one explicit chain contract at a time and does not sum bridged or multi-chain supplies`
+    );
+    err.http = 400;
+    throw err;
+  }
+}
 
 export function parseTokenRequest(tokenRaw, chainRaw) {
   let raw = String(tokenRaw ?? "").trim();
@@ -298,13 +314,7 @@ export function parseTokenRequest(tokenRaw, chainRaw) {
 
   // This endpoint verifies one explicit (chain, contract) pair at a time; it
   // must never silently sum bridged or multi-chain supplies.
-  if (AGGREGATE_SCOPE_RE.test(raw)) {
-    const err = new Error(
-      `cross-chain aggregate supply requested ('${tokenRaw}'); this endpoint verifies one explicit chain contract at a time and does not sum bridged or multi-chain supplies`
-    );
-    err.http = 400;
-    throw err;
-  }
+  assertSingleChainScope(raw);
 
   // Handle "chain:token" or "chain/token" (e.g. "ethereum:USDC", "base:0x8335...")
   const colon = raw.match(/^([a-zA-Z0-9_-]+)[:/](.+)$/);
@@ -625,8 +635,9 @@ export async function tokenSupply(tokenRaw, chainRaw) {
   const asOf = new Date().toISOString();
   const label = symbol ? `${symbol} (${address})` : `token ${address}`;
   const blkNote = blockPinned && blockNumber != null ? ` at block ${blockNumber}` : "";
+  const unpinnedNote = blockPinned ? "" : " (unpinned latest block)";
 
-  const answer = `Total supply of ${label} on ${chain}: ${supplyStr} ${symbol || "tokens"}${blkNote}.`;
+  const answer = `Total supply of ${label} on ${chain}: ${supplyStr} ${symbol || "tokens"}${blkNote}${unpinnedNote}.`;
   const pinnedNote = blockPinned ? `block-pinned at ${usedTag}` : "latest-block fallback (pinned block unavailable on all endpoints)";
   const reason = `Direct on-chain eth_call totalSupply() on ${chain} (${dec} decimals, BigInt scaling, ${pinnedNote}; ${chain} contract only${chainInferred ? `, inferred as the sole supported chain for ${address}` : ""}).`;
 
@@ -644,7 +655,7 @@ export async function tokenSupply(tokenRaw, chainRaw) {
     as_of: asOf,
     source: supRes.endpoint,
     evidence_sha256: evidenceHash({ chain, address, blockNumber, blockTag: usedTag, totalSupplyHex: supRes.result, decimals: dec, blockPinned }),
-    verdict: "verified",
+    verdict: blockPinned ? "verified" : "unpinned_latest",
     confidence: blockPinned ? 1.0 : 0.9,
     reason,
   };

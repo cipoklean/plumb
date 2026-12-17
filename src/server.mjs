@@ -5,7 +5,7 @@
 import http from "node:http";
 import { validatorPerformance } from "./beacon.mjs";
 import { gasPrice } from "./gas.mjs";
-import { tokenSupply, tokenHolders } from "./token.mjs";
+import { tokenSupply, tokenHolders, assertSingleChainScope } from "./token.mjs";
 import { walletBalance, extractWalletParamsFromQuery } from "./wallet.mjs";
 import { tvlLookup } from "./tvl.mjs";
 import { RpcError } from "./rpc.mjs";
@@ -79,6 +79,10 @@ const routes = {
 
   "/v1/token-supply": async (q) => {
     const rawq = q.get("query") ?? q.get("question") ?? q.get("prompt") ?? "";
+    // Reject cross-chain aggregate asks on the RAW query before
+    // extractTokenFromQuery strips phrases like "across all chains" away —
+    // ?query=USDC+across+all+chains must refuse exactly like ?token= does.
+    if (rawq) assertSingleChainScope(rawq);
     let token = q.get("token") ?? q.get("address") ?? q.get("contract") ?? q.get("symbol");
     let chain = q.get("chain") ?? q.get("network") ?? null;
     if (!token && rawq) token = extractTokenFromQuery(rawq);
@@ -152,7 +156,7 @@ const routes = {
   "/health": async () => ({
     ok: true,
     service: "plumbline",
-    version: "0.3.1",
+    version: "0.3.2",
     started_at: STARTED_AT,
     as_of: new Date().toISOString(),
     stats,
@@ -220,7 +224,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`plumbline v0.3.1 listening on http://${HOST}:${PORT} — paths: ${Object.keys(routes).join(", ")}`);
+  console.log(`plumbline v0.3.2 listening on http://${HOST}:${PORT} — paths: ${Object.keys(routes).join(", ")}`);
 });
 
 for (const sig of ["SIGTERM", "SIGINT"]) {

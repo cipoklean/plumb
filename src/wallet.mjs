@@ -234,10 +234,21 @@ export async function resolveEnsName(name, { endpoints = ENS_ENDPOINTS } = {}) {
 
 const WALLET_CHAIN_RE =
   /\b(ethereum\s+sepolia|base\s+sepolia|base-sepolia|sepolia|ethereum\s+mainnet|ethereum|eth|mainnet|base\s+mainnet|base|polygon\s+pos|polygon\s+mainnet|polygon|matic|arbitrum\s+one|arbitrum|arb|op\s+mainnet|optimism\s+mainnet|optimism|op|bnb\s+smart\s+chain|binance\s+smart\s+chain|bnb\s+chain|bsc|bnb|avalanche\s+c-chain|avalanche|avax|linea\s+mainnet|linea|scroll\s+mainnet|scroll|gnosis\s+chain|gnosis|xdai|zksync\s+era|zksync|celo|mantle|sonic)\b/i;
+const WALLET_CHAIN_G_RE = new RegExp(WALLET_CHAIN_RE.source, "gi");
 
 const WALLET_ADDR_RE = /0x[0-9a-fA-F]{40}/g;
-const WALLET_ENS_RE =
-  /[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*\.eth\b/gi;
+// Deliberately permissive: capture the FULL punctuation-delimited .eth token
+// ("malformed..bad.eth" stays intact) — validateEnsName rejects it with a
+// proper HTTP 400 downstream instead of silently matching "bad.eth".
+const WALLET_ENS_RE = /[^\s,;!?()"']+\.eth\b/gi;
+
+function walletChainCanon(raw) {
+  try {
+    return normalizeGasChain(raw);
+  } catch {
+    return String(raw).toLowerCase();
+  }
+}
 
 // Union of canonical token symbols across every supported chain's registry.
 const WALLET_TOKEN_SYMS = [
@@ -255,31 +266,70 @@ function walletTokenFromText(text) {
 
 /**
  * Pull { address, chain, token } out of a natural-language wallet query.
- * Two 0x subjects are disambiguated by surrounding context words; a single
- * subject is always the wallet and is stripped before token scanning so the
- * address can never be mistaken for the token contract.
+ * Subject tokens (full 0x addresses and full punctuation-delimited .eth
+ * names) are captured FIRST and masked out of the text before any chain or
+ * token scan — so ".eth" can never be read as chain "eth" and a subject can
+ * never be mistaken for the token contract. Explicit "on <chain>" / "in
+ * <chain>" phrasing wins; two distinct canonical chains without
+ * disambiguation throw http 400. Two subjects are disambiguated by
+ * surrounding context words.
  */
 export function extractWalletParamsFromQuery(rawq) {
   const text = String(rawq || "");
   const out = { address: null, chain: null, token: null };
 
-  const cm = text.match(WALLET_CHAIN_RE);
-  if (cm) out.chain = cm[1];
-
+  // 1) Capture every subject token first.
   const subjects = [];
   for (const re of [WALLET_ADDR_RE, WALLET_ENS_RE]) {
     re.lastIndex = 0;
     let m;
     while ((m = re.exec(text))) {
-      subjects.push({ value: m[0], index: m.index, raw: m[0] });
+      subjects.push({ value: m[0], index: m.index });
     }
   }
   subjects.sort((a, b) => a.index - b.index);
 
+  // 2) Mask ALL subjects out (equal-length spaces keep indices stable) before
+  //    scanning for chains and tokens.
+  let masked = text;
+  for (const s of [...subjects].sort((a, b) => b.index - a.index)) {
+    masked = masked.slice(0, s.index) + " ".repeat(s.value.length) + masked.slice(s.index + s.value.length);
+  }
+
+  // 3) Chain: explicit "on <chain>" / "in <chain>" phrasing wins. The phrase
+  //    capture stops before the next on/in keyword; every chain mention inside
+  //    it must canonicalize to ONE chain or the query is ambiguous.
+  const mentionsIn = (phrase) => {
+    const hits = [];
+    for (const m of String(phrase).matchAll(WALLET_CHAIN_G_RE)) {
+      hits.push({ raw: m[1], canon: walletChainCanon(m[1]) });
+    }
+    return hits;
+  };
+  const ambiguous = (hits) =>
+    Object.assign(
+      new Error(`ambiguous conflicting chains in query: ${hits.map((h) => h.raw).join(" vs ")} — name exactly one chain`),
+      { http: 400 }
+    );
+  const scopeRe = /\b(?:on|in)\s+((?:(?!\b(?:on|in)\b)[a-zA-Z0-9&/'’()\s-]){1,60})/gi;
+  let chainHits = null;
+  for (const m of masked.matchAll(scopeRe)) {
+    const hits = mentionsIn(m[1]);
+    if (hits.length) {
+      chainHits = hits;
+      break;
+    }
+  }
+  if (!chainHits) chainHits = mentionsIn(masked);
+  if (chainHits.length) {
+    const distinct = [...new Set(chainHits.map((h) => h.canon))];
+    if (distinct.length > 1) throw ambiguous(chainHits);
+    out.chain = chainHits[0].raw;
+  }
+
   if (subjects.length === 1) {
     out.address = subjects[0].value;
-    const remainder = text.replace(subjects[0].raw, " ");
-    out.token = walletTokenFromText(remainder);
+    out.token = walletTokenFromText(masked);
     return out;
   }
   if (subjects.length >= 2) {
@@ -309,7 +359,7 @@ export function extractWalletParamsFromQuery(rawq) {
     return out;
   }
   // No address/ENS at all: still surface chain + any token symbol.
-  out.token = walletTokenFromText(text);
+  out.token = walletTokenFromText(masked);
   return out;
 }
 
@@ -376,7 +426,8 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
     const { num, str } = scaleTokenUnits(raw, 18, 6);
     const exact = formatExactDecimal(raw, 18);
     const blkNote = blockPinned && blockNumber != null ? ` at block ${blockNumber}` : "";
-    const answer = `Balance of ${who} on ${meta.label}: ${str} ${meta.native}${blkNote}.`;
+    const unpinnedNote = blockPinned ? "" : " (unpinned latest block)";
+    const answer = `Balance of ${who} on ${meta.label}: ${str} ${meta.native}${blkNote}${unpinnedNote}.`;
     return {
       answer,
       address,
@@ -397,7 +448,7 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
       as_of: asOf,
       source: balRes.endpoint,
       evidence_sha256: evidenceHash({ chain, address, blockTag: usedTag, balanceHex: balRes.result, blockPinned }),
-      verdict: "verified",
+      verdict: blockPinned ? "verified" : "unpinned_latest",
       confidence: blockPinned ? 1.0 : 0.9,
       reason: `Direct eth_getBalance ${blockPinned ? `pinned to block ${blockNumber}` : "at latest block (pinned read unavailable)"} on ${chain}; native ${meta.native} has 18 decimals.`,
     };
@@ -476,7 +527,8 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
   const exact = formatExactDecimal(raw, dec);
   const label = symbol ? `${symbol} (${tokenAddress})` : `token ${tokenAddress}`;
   const blkNote = blockPinned && blockNumber != null ? ` at block ${blockNumber}` : "";
-  const answer = `Balance of ${who} in ${label} on ${meta.label}: ${str} ${symbol || "tokens"}${blkNote}.`;
+  const unpinnedNote = blockPinned ? "" : " (unpinned latest block)";
+  const answer = `Balance of ${who} in ${label} on ${meta.label}: ${str} ${symbol || "tokens"}${blkNote}${unpinnedNote}.`;
   const callsNote = `balanceOf/decimals${symbolOnChain ? "/symbol" : ""}`;
   return {
     answer,
@@ -498,7 +550,7 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
     as_of: asOf,
     source: balRes.endpoint,
     evidence_sha256: evidenceHash({ chain, address, tokenAddress, blockTag: usedTag, balanceHex: balRes.result, decimals: dec, blockPinned }),
-    verdict: "verified",
+    verdict: blockPinned ? "verified" : "unpinned_latest",
     confidence: blockPinned ? 1.0 : 0.9,
     reason: `Direct on-chain eth_call ${callsNote} ${blockPinned ? `pinned to block ${blockNumber}` : "at latest block (pinned read unavailable)"} on ${chain}; BigInt scaling.`,
   };
