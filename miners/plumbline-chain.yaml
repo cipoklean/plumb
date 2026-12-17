@@ -7,9 +7,9 @@ description: 'Deterministic chain-verification intelligence read directly from p
   a SHA-256 evidence hash on every answer: Ethereum beacon-chain state for validator effective balance
   and slashing history (including 0x02 consolidated validators), multi-RPC quorum gas prices with honest
   quorum confidence and native-token transfer cost across 16 EVM chains, exact BigInt totalSupply()
-  contract reads pinned to a single block across an expanded canonical token set, multi-source
-  indexer holder counts (Blockscout + GeckoTerminal + Ethplorer), wallet native/ERC-20 balances with
-  on-chain ENS resolution, and DeFi TVL lookups (token DEX liquidity, chain TVL, parent-aware protocol TVL).'
+  contract reads pinned to a single block across an expanded canonical token set, wallet native/ERC-20
+  balances with on-chain ENS resolution, and DeFi TVL lookups (token DEX liquidity, chain TVL,
+  parent-aware protocol TVL).'
 base_url: https://hermes-node.tail007e79.ts.net:8443
 docs:
   repository: https://github.com/cipoklean/plumb
@@ -31,11 +31,11 @@ endpoints:
     query:
       required:
       - name: validator_index
-        type: integer
+        type: string
         intents:
         - '*'
-        description: Ethereum beacon-chain validator index as a non-negative integer (e.g. 1, 206, 412903,
-          1731581). Pass the exact integer unchanged.
+        description: Ethereum beacon-chain validator index as a canonical decimal-integer string
+          (e.g. "1", "206", "412903", "1731581"). Pass the exact integer digits unchanged.
       optional:
       - name: chain
         type: string
@@ -191,8 +191,6 @@ intent_mapping:
     input:
       token:
         from: token
-        how: Preserve explicit 0x contract address, symbol/name, and any chain context verbatim (e.g.
-          'USDC on base' or 'ethereum:USDT').
     output:
       total_supply:
         path: total_supply

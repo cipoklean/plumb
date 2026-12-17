@@ -8,13 +8,15 @@ import { normalizeGasChain, computeQuorumConfidence, round6 } from "../src/gas.m
 import {
   normalizeChain,
   parseTokenAndChain,
+  parseTokenRequest,
   resolveTokenStatic,
   scaleTokenUnits,
   decodeAbiString,
   parseDecimalsHex,
+  formatExactDecimal,
   TOKENS,
 } from "../src/token.mjs";
-import { ensNamehash, keccak256Hex, isValidEvmAddress } from "../src/wallet.mjs";
+import { ensNamehash, keccak256Hex, isValidEvmAddress, validateEnsName, extractWalletParamsFromQuery } from "../src/wallet.mjs";
 import { extractCleanChainTvls, parseTvlQuery, resolveProtocolSlug } from "../src/tvl.mjs";
 import { evidenceHash } from "../src/rpc.mjs";
 import { decideValidator, decideToken } from "../scripts/preflight.mjs";
@@ -182,16 +184,116 @@ test("token normalizeChain accepts the same L1/L2 aliases", () => {
 
 test("computeQuorumConfidence is honest about agreement, spread and lone peers", () => {
   const gwei = (n) => BigInt(n) * 1_000_000_000n;
-  assert.deepEqual(computeQuorumConfidence([gwei(20), gwei(20)]), { confidence: 1.0, quorum_agreed: true, spread_ratio: 0 });
+  const same = computeQuorumConfidence([gwei(20), gwei(20)]);
+  assert.equal(same.confidence, 1.0);
+  assert.equal(same.quorum_agreed, true);
+  assert.equal(same.spread_ratio, 0);
+  assert.equal(same.median_wei, gwei(20));
+  assert.equal(same.sources_responded, 2);
+  assert.equal(same.sources_agreed, 2);
   const close = computeQuorumConfidence([gwei(20), gwei(21)]);
   assert.equal(close.confidence, 1.0);
   assert.equal(close.quorum_agreed, true);
+  assert.equal(close.sources_agreed, 2);
   const wide = computeQuorumConfidence([gwei(20), gwei(60)]);
   assert.equal(wide.confidence, 0.85);
   assert.equal(wide.quorum_agreed, false);
+  assert.equal(wide.sources_responded, 2);
+  assert.equal(wide.sources_agreed, 0);
   assert.ok(wide.spread_ratio > 0);
-  assert.deepEqual(computeQuorumConfidence([gwei(20)]), { confidence: 0.8, quorum_agreed: false, spread_ratio: 0 });
-  assert.deepEqual(computeQuorumConfidence([]), { confidence: 0.8, quorum_agreed: false, spread_ratio: 0 });
+  const single = computeQuorumConfidence([gwei(20)]);
+  assert.equal(single.confidence, 0.8);
+  assert.equal(single.quorum_agreed, false);
+  assert.equal(single.sources_responded, 1);
+  assert.equal(single.sources_agreed, 0);
+  assert.equal(single.median_wei, gwei(20));
+  const empty = computeQuorumConfidence([]);
+  assert.equal(empty.confidence, 0.8);
+  assert.equal(empty.quorum_agreed, false);
+  assert.equal(empty.sources_responded, 0);
+  assert.equal(empty.sources_agreed, 0);
+});
+
+test("computeQuorumConfidence uses a true even-sample median and a 0.005 gwei floor", () => {
+  const gwei = (n) => BigInt(n) * 1_000_000_000n;
+  // Even count: median is the arithmetic midpoint, not the upper sample.
+  const mid = computeQuorumConfidence([gwei(20), gwei(22)]);
+  assert.equal(mid.median_wei, gwei(21));
+  assert.equal(mid.quorum_agreed, true);
+  // Cheap L2 spread: 0.02 vs 0.06 gwei is a 3x disagreement the old 0.05 gwei
+  // floor would have hidden.
+  const l2 = computeQuorumConfidence([20_000_000n, 60_000_000n]);
+  assert.equal(l2.quorum_agreed, false);
+  assert.equal(l2.confidence, 0.85);
+  assert.equal(l2.sources_responded, 2);
+  assert.equal(l2.sources_agreed, 0);
+  assert.equal(l2.median_wei, 40_000_000n);
+  // A lone peer never claims agreement.
+  const lone = computeQuorumConfidence([gwei(7)]);
+  assert.equal(lone.sources_responded, 1);
+  assert.equal(lone.sources_agreed, 0);
+  assert.equal(lone.confidence, 0.8);
+});
+
+test("parseTokenRequest refuses cross-chain aggregate supply asks with http 400", () => {
+  for (const q of [
+    "USDC across all chains",
+    "total supply of USDT on all chains",
+    "multi-chain USDC supply",
+    "aggregate supply of WETH",
+    "global circulating USDC",
+  ]) {
+    assert.throws(() => parseTokenRequest(q, null), (e) => {
+      assert.equal(e.http, 400);
+      assert.match(e.message, /cross-chain aggregate supply/);
+      return true;
+    }, q);
+  }
+  // A plain single-chain ask still parses.
+  assert.deepEqual(parseTokenRequest("USDC on base", null), { tokenInput: "USDC", chain: "base", chainGiven: true });
+});
+
+test("formatExactDecimal renders exact decimals without truncating dust", () => {
+  assert.equal(formatExactDecimal(1n, 18), "0.000000000000000001");
+  assert.equal(formatExactDecimal(1000000n, 6), "1");
+  assert.equal(formatExactDecimal(0n, 18), "0");
+  assert.equal(formatExactDecimal(1500000n, 6), "1.5");
+  assert.equal(formatExactDecimal(123456789n, 8), "1.23456789");
+  assert.equal(formatExactDecimal(5n, 0), "5");
+  assert.equal(formatExactDecimal(-1n, 18), "-0.000000000000000001");
+});
+
+test("extractWalletParamsFromQuery never reuses the wallet address as the token", () => {
+  const native = extractWalletParamsFromQuery(
+    "How much ETH does 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 hold on ethereum?"
+  );
+  assert.equal(native.address, "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045");
+  assert.equal(native.token, null);
+  assert.equal(normalizeGasChain(native.chain), "ethereum");
+
+  const erc20 = extractWalletParamsFromQuery(
+    "balance of 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 for token contract 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48 on ethereum"
+  );
+  assert.equal(erc20.address, "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045");
+  assert.equal(erc20.token, "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48");
+  assert.equal(normalizeGasChain(erc20.chain), "ethereum");
+
+  const ens = extractWalletParamsFromQuery("How much USDC does vitalik.eth hold on ethereum?");
+  assert.equal(ens.address, "vitalik.eth");
+  assert.equal(ens.token, "USDC");
+});
+
+test("validateEnsName accepts well-formed .eth names and rejects malformed input", () => {
+  assert.equal(validateEnsName("vitalik.eth"), "vitalik.eth");
+  assert.equal(validateEnsName("VITALIK.ETH"), "vitalik.eth");
+  assert.equal(validateEnsName("foo.bar.eth"), "foo.bar.eth");
+  assert.throws(() => validateEnsName("..eth"), (e) => e.http === 400);
+  assert.throws(() => validateEnsName("-bad.eth"), (e) => e.http === 400);
+  assert.throws(() => validateEnsName("bad-.eth"), (e) => e.http === 400);
+  assert.throws(() => validateEnsName("bad name.eth"), (e) => e.http === 400);
+  assert.throws(() => validateEnsName("bad_name.eth"), (e) => e.http === 400);
+  assert.throws(() => validateEnsName("notens.com"), (e) => e.http === 400);
+  assert.throws(() => validateEnsName(""), (e) => e.http === 400);
 });
 
 test("resolveTokenStatic resolves expanded canonical tokens per chain", () => {
@@ -342,12 +444,33 @@ test("miners/plumbline-chain.yaml declares all 5 intents, endpoints, and intent_
   }
 });
 
-test("server.mjs never records raw caller queries in public recent_errors", () => {
+test("miners/plumbline-chain.yaml keeps Telegraph code-mapping fields clean", () => {
+  const y = readFileSync(new URL("../miners/plumbline-chain.yaml", import.meta.url), "utf8");
+  // validator_index must be a decimal-integer STRING so Telegraph maps it in code.
+  const viBlock = y.slice(y.indexOf("name: validator_index"), y.indexOf("name: validator_index") + 400);
+  assert.ok(/name: validator_index\s*\n\s*type: string/.test(viBlock), "validator_index must be type: string");
+  // TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL input must be a bare `from: token` — no `how:`.
+  const tokenBlock = y.slice(
+    y.indexOf("TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL:"),
+    y.indexOf("WALLET_BALANCE_CHECK_GENERAL:")
+  );
+  assert.ok(tokenBlock.includes("from: token"), "token intent input missing from: token");
+  assert.ok(!/^\s*how:/m.test(tokenBlock), "token intent input must not declare how:");
+  // Holder counts are not a declared capability — the description must not claim them.
+  assert.ok(!/holder/i.test(y), "descriptor must not mention holder counts");
+});
+
+test("server.mjs records safe error codes and excludes /health from stats", () => {
   const src = readFileSync(new URL("../src/server.mjs", import.meta.url), "utf8");
   const m = src.match(/recent_errors\.push\(\{[^}]*\}\)/);
   assert.ok(m, "recent_errors.push not found");
   assert.ok(!m[0].includes("query"), `recent_errors records caller query: ${m[0]}`);
-  assert.ok(src.includes('version: "0.3.0"'));
+  assert.ok(m[0].includes("error_code"), `recent_errors must store error_code: ${m[0]}`);
+  assert.ok(!/error:/.test(m[0]), `recent_errors must not store free-text error: ${m[0]}`);
+  const rs = src.match(/function recordStat\([^)]*\) \{[\s\S]*?\n\}/);
+  assert.ok(rs, "recordStat not found");
+  assert.ok(rs[0].includes('"/health"'), "recordStat must exclude /health");
+  assert.ok(src.includes('version: "0.3.1"'));
 });
 
 test("validator id: plain, float and exponent forms of an integer are accepted; anything else is refused", () => {

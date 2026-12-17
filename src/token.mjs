@@ -289,9 +289,22 @@ const UNSUPPORTED_CHAINS = new Set([
   "celo", "blast", "sei", "berachain", "hyperliquid", "monad", "unichain",
 ]);
 
+const AGGREGATE_SCOPE_RE =
+  /\b(across\s+all\s+chains|all\s+chains|total\s+across\s+chains|multi[- ]?chain|combined\s+across|aggregate\s+supply|global\s+circulating)\b/i;
+
 export function parseTokenRequest(tokenRaw, chainRaw) {
   let raw = String(tokenRaw ?? "").trim();
   let chain = chainRaw != null && String(chainRaw).trim() !== "" ? String(chainRaw).trim() : null;
+
+  // This endpoint verifies one explicit (chain, contract) pair at a time; it
+  // must never silently sum bridged or multi-chain supplies.
+  if (AGGREGATE_SCOPE_RE.test(raw)) {
+    const err = new Error(
+      `cross-chain aggregate supply requested ('${tokenRaw}'); this endpoint verifies one explicit chain contract at a time and does not sum bridged or multi-chain supplies`
+    );
+    err.http = 400;
+    throw err;
+  }
 
   // Handle "chain:token" or "chain/token" (e.g. "ethereum:USDC", "base:0x8335...")
   const colon = raw.match(/^([a-zA-Z0-9_-]+)[:/](.+)$/);
@@ -399,6 +412,13 @@ export async function resolveTokenDynamic(tokenInput, chain) {
           (x) => (x.symbol || "").toLowerCase() === qLow || (x.name || "").toLowerCase() === qLow
         );
         exact.sort((a, b) => Number(b.holders_count ?? b.holders ?? 0) - Number(a.holders_count ?? a.holders ?? 0));
+        // Two or more exact matches with comparable holder counts are
+        // different tokens sharing a symbol/name — refuse to guess.
+        if (exact.length > 1) {
+          const h1 = Number(exact[0].holders_count ?? exact[0].holders ?? 0);
+          const h2 = Number(exact[1].holders_count ?? exact[1].holders ?? 0);
+          if (h2 >= h1 * 0.2) return null;
+        }
         if (exact[0]) {
           return {
             address: exact[0].address_hash || exact[0].address,
@@ -441,31 +461,59 @@ export async function resolveTokenDynamic(tokenInput, chain) {
   return null;
 }
 
+const EVM_REVERT_RE = /execution reverted|revert|bad instruction|invalid opcode/i;
+
+/**
+ * Probe every supported chain for an ERC-20 contract at `address`.
+ * Returns { present, absent, unknown }: a 32-byte totalSupply() word means
+ * present; "0x" or an EVM revert means absent; network/timeout/HTTP failure
+ * means unknown — never collapse an unreachable RPC into "absent".
+ */
 async function chainsWithToken(address) {
-  const probe = async (chain) => {
-    try {
-      const sup = await rpcCall(RPCS[chain], "eth_call", [{ to: address, data: "0x18160ddd" }, "latest"], { timeoutMs: 5000 });
-      if (!/^0x[0-9a-fA-F]{64}$/.test(sup.result)) return null;
+  const out = { present: [], absent: [], unknown: [] };
+  await Promise.all(
+    Object.keys(RPCS).map(async (chain) => {
+      let sup;
+      try {
+        sup = await rpcCall(RPCS[chain], "eth_call", [{ to: address, data: "0x18160ddd" }, "latest"], { timeoutMs: 5000 });
+      } catch (e) {
+        if (EVM_REVERT_RE.test(String(e?.message || e))) out.absent.push(chain);
+        else out.unknown.push(chain);
+        return;
+      }
+      if (!/^0x[0-9a-fA-F]{64}$/.test(sup.result)) {
+        out.absent.push(chain);
+        return;
+      }
       const sym = await rpcCall(RPCS[chain], "eth_call", [{ to: address, data: "0x95d89b41" }, "latest"], { timeoutMs: 5000 }).catch(() => null);
-      return { chain, symbol: decodeAbiString(sym?.result) };
-    } catch {
-      return null;
-    }
-  };
-  return (await Promise.all(Object.keys(RPCS).map(probe))).filter(Boolean);
+      out.present.push({ chain, symbol: decodeAbiString(sym?.result) });
+    })
+  );
+  return out;
 }
 
 async function resolveToken(tokenRaw, chainRaw) {
   const { tokenInput, chain, chainGiven } = parseTokenRequest(tokenRaw, chainRaw);
   if (/^0x[0-9a-fA-F]{40}$/.test(tokenInput) && !chainGiven) {
-    const found = await chainsWithToken(tokenInput);
-    const list = found.map((f) => `${f.chain}${f.symbol ? ` (${f.symbol})` : ""}`).join(", ");
-    if (!found.length) {
-      throw Object.assign(new Error(`no ERC-20 contract at ${tokenInput} on any supported chain (${Object.keys(RPCS).join(", ")})`), { http: 400 });
+    const { present, unknown } = await chainsWithToken(tokenInput);
+    const list = present.map((f) => `${f.chain}${f.symbol ? ` (${f.symbol})` : ""}`).join(", ");
+    if (present.length === 1 && unknown.length === 0) {
+      return { address: tokenInput, symbol: present[0].symbol ?? null, chain: present[0].chain, chainInferred: true };
     }
-    if (found.length === 1) return { address: tokenInput, symbol: null, chain: found[0].chain, chainInferred: true };
-    // The same address can be a different token on each chain. Picking one would be a guess.
-    throw Object.assign(new Error(`${tokenInput} is a token contract on several chains (${list}) and the request names none; name the chain`), { http: 400 });
+    if (present.length === 1) {
+      throw Object.assign(
+        new Error(`${tokenInput} matched ${present[0].chain}, but RPCs for ${unknown.join(", ")} were unreachable; specify chain explicitly`),
+        { http: 503 }
+      );
+    }
+    if (present.length > 1) {
+      // The same address can be a different token on each chain. Picking one would be a guess.
+      throw Object.assign(new Error(`${tokenInput} is a token contract on several chains (${list}) and the request names none; name the chain`), { http: 400 });
+    }
+    if (unknown.length > 0) {
+      throw Object.assign(new Error(`unable to verify ${tokenInput} across all chains; unreachable: ${unknown.join(", ")}`), { http: 503 });
+    }
+    throw Object.assign(new Error(`no ERC-20 contract at ${tokenInput} on any supported chain (${Object.keys(RPCS).join(", ")})`), { http: 400 });
   }
   const hit = resolveTokenStatic(tokenInput, chain) || (await resolveTokenDynamic(tokenInput, chain));
   if (!hit) {
@@ -490,37 +538,84 @@ export function parseDecimalsHex(hex) {
   return n <= 36 ? n : null;
 }
 
+/**
+ * Exact decimal rendering of a raw BigInt token amount: never truncates dust
+ * (1 wei at 18 decimals -> "0.000000000000000001", never "0").
+ */
+export function formatExactDecimal(rawBigInt, decimals) {
+  const raw = BigInt(rawBigInt);
+  const dec = Math.max(0, Math.trunc(Number(decimals) || 0));
+  const neg = raw < 0n;
+  const abs = neg ? -raw : raw;
+  if (dec === 0) return (neg ? "-" : "") + abs.toString();
+  const base = 10n ** BigInt(dec);
+  const whole = abs / base;
+  const frac = (abs % base).toString().padStart(dec, "0").replace(/0+$/, "");
+  return (neg ? "-" : "") + whole.toString() + (frac ? `.${frac}` : "");
+}
+
 export async function tokenSupply(tokenRaw, chainRaw) {
   const { address, symbol: resolvedSym, chain, chainInferred } = await resolveToken(tokenRaw, chainRaw);
   const endpoints = RPCS[chain];
 
-  // Pin every read to one block height so supply, decimals and symbol agree.
-  const blkRes = await rpcCall(endpoints, "eth_blockNumber", [], { timeoutMs: 4000 });
-  const blockTag = blkRes.result;
-  const blockNumber = Number(BigInt(blockTag));
-  const ordered = [blkRes.endpoint, ...endpoints.filter((e) => e !== blkRes.endpoint)];
+  const SUPPLY_DATA = "0x18160ddd"; // totalSupply()
+  const DECIMALS_DATA = "0x313ce567"; // decimals()
+  const SYMBOL_DATA = "0x95d89b41"; // symbol()
+  const needSymbol = !resolvedSym;
 
-  let blockPinned = true;
-  const pinned = async (data) => {
-    try {
-      return await rpcCall(ordered, "eth_call", [{ to: address, data }, blockTag], { timeoutMs: 8000 });
-    } catch {
-      // e.g. a pruned RPC that cannot serve the pinned block: fall back honestly.
-      blockPinned = false;
-      return rpcCall(ordered, "eth_call", [{ to: address, data }, "latest"], { timeoutMs: 8000 });
-    }
+  // All reads for one attempt share ONE blockTag — never mix pinned and
+  // "latest" state inside a single answer.
+  const readSet = (ordered, tag) =>
+    Promise.all([
+      rpcCall(ordered, "eth_call", [{ to: address, data: SUPPLY_DATA }, tag], { timeoutMs: 8000 }),
+      rpcCall(ordered, "eth_call", [{ to: address, data: DECIMALS_DATA }, tag], { timeoutMs: 8000 }),
+      needSymbol
+        ? rpcCall(ordered, "eth_call", [{ to: address, data: SYMBOL_DATA }, tag], { timeoutMs: 8000 }).catch(() => null)
+        : Promise.resolve(null),
+    ]).then(([supRes, decRes, symRes]) => ({ supRes, decRes, symRes }));
+
+  const pinAttempt = async () => {
+    const blkRes = await rpcCall(endpoints, "eth_blockNumber", [], { timeoutMs: 4000 });
+    const tag = blkRes.result;
+    const ordered = [blkRes.endpoint, ...endpoints.filter((e) => e !== blkRes.endpoint)];
+    const reads = await readSet(ordered, tag);
+    return { tag, blockNumber: Number(BigInt(tag)), reads };
   };
 
-  const supRes = await pinned("0x18160ddd"); // totalSupply()
+  let attempt = null;
+  let lastErr = null;
+  // Attempt 1: pin to current head; attempt 2: fresh pin (first may be pruned).
+  for (let i = 0; i < 2 && !attempt; i++) {
+    try {
+      attempt = await pinAttempt();
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+
+  let blockPinned = true;
+  let blockNumber = null;
+  let usedTag = null;
+  let reads;
+  if (attempt) {
+    ({ tag: usedTag, blockNumber, reads } = attempt);
+  } else {
+    // Every endpoint failed pinned reads: honest latest-block fallback for the
+    // whole set, flagged unpinned with reduced confidence.
+    blockPinned = false;
+    usedTag = "latest";
+    try {
+      reads = await readSet(endpoints, "latest");
+    } catch (e) {
+      throw lastErr || e;
+    }
+  }
+  const { supRes, decRes, symRes } = reads;
+
   if (!/^0x[0-9a-fA-F]{64}$/.test(supRes.result)) {
     throw Object.assign(new Error(`no ERC-20 totalSupply() at ${address} on ${chain}; check the chain`), { http: 400 });
   }
   const raw = BigInt(supRes.result);
-
-  const [decRes, symRes] = await Promise.all([
-    pinned("0x313ce567").catch(() => null), // decimals()
-    resolvedSym ? Promise.resolve(null) : pinned("0x95d89b41").catch(() => null), // symbol()
-  ]);
   const dec = parseDecimalsHex(decRes?.result);
   if (dec === null) {
     throw Object.assign(new Error(`cannot verify ERC-20 decimals() for ${address} on ${chain}`), { http: 502 });
@@ -529,10 +624,10 @@ export async function tokenSupply(tokenRaw, chainRaw) {
   const { num: totalSupplyVal, str: supplyStr } = scaleTokenUnits(raw, dec, 6);
   const asOf = new Date().toISOString();
   const label = symbol ? `${symbol} (${address})` : `token ${address}`;
-  const blkNote = blockNumber != null ? ` at block ${blockNumber}` : "";
+  const blkNote = blockPinned && blockNumber != null ? ` at block ${blockNumber}` : "";
 
   const answer = `Total supply of ${label} on ${chain}: ${supplyStr} ${symbol || "tokens"}${blkNote}.`;
-  const pinnedNote = blockPinned ? "block-pinned" : "latest-block fallback (pinned block unavailable)";
+  const pinnedNote = blockPinned ? `block-pinned at ${usedTag}` : "latest-block fallback (pinned block unavailable on all endpoints)";
   const reason = `Direct on-chain eth_call totalSupply() on ${chain} (${dec} decimals, BigInt scaling, ${pinnedNote}; ${chain} contract only${chainInferred ? `, inferred as the sole supported chain for ${address}` : ""}).`;
 
   return {
@@ -540,13 +635,15 @@ export async function tokenSupply(tokenRaw, chainRaw) {
     token: address,
     chain,
     total_supply: totalSupplyVal,
+    total_supply_raw: raw.toString(),
+    total_supply_exact: formatExactDecimal(raw, dec),
     token_symbol: symbol,
     decimals: dec,
     block_number: blockNumber,
     block_pinned: blockPinned,
     as_of: asOf,
     source: supRes.endpoint,
-    evidence_sha256: evidenceHash({ chain, address, blockNumber, blockTag, totalSupplyHex: supRes.result, decimals: dec, blockPinned }),
+    evidence_sha256: evidenceHash({ chain, address, blockNumber, blockTag: usedTag, totalSupplyHex: supRes.result, decimals: dec, blockPinned }),
     verdict: "verified",
     confidence: blockPinned ? 1.0 : 0.9,
     reason,

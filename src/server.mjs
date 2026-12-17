@@ -6,8 +6,9 @@ import http from "node:http";
 import { validatorPerformance } from "./beacon.mjs";
 import { gasPrice } from "./gas.mjs";
 import { tokenSupply, tokenHolders } from "./token.mjs";
-import { walletBalance } from "./wallet.mjs";
+import { walletBalance, extractWalletParamsFromQuery } from "./wallet.mjs";
 import { tvlLookup } from "./tvl.mjs";
+import { RpcError } from "./rpc.mjs";
 
 const PORT = Number(process.env.PORT || 8710);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -40,14 +41,6 @@ function extractTokenFromQuery(rawq) {
     /\b(tether(?:\s+usd)?|usd\s+coin|wrapped\s+ether|wrapped\s+bitcoin|chainlink|uniswap|shiba\s+inu|lido\s+staked\s+eth(?:er)?|aerodrome|pancakeswap)\b/i
   );
   return named ? named[1] : null;
-}
-
-function extractAddressFromQuery(rawq) {
-  const text = String(rawq || "");
-  const evm = text.match(/0x[0-9a-fA-F]{40}/);
-  if (evm) return evm[0];
-  const ens = text.match(/[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*\.eth\b/i);
-  return ens ? ens[0] : null;
 }
 
 const routes = {
@@ -119,9 +112,12 @@ const routes = {
     let address = q.get("address") ?? q.get("wallet") ?? null;
     let chain = q.get("chain") ?? q.get("network") ?? null;
     let token = q.get("token") ?? q.get("asset") ?? null;
-    if (!address && rawq) address = extractAddressFromQuery(rawq);
-    if (!chain && rawq) chain = extractChainFromQuery(rawq);
-    if (!token && rawq) token = extractTokenFromQuery(rawq);
+    if ((!address || !chain || !token) && rawq) {
+      const p = extractWalletParamsFromQuery(rawq);
+      address = address ?? p.address;
+      chain = chain ?? p.chain;
+      token = token ?? p.token;
+    }
     if (!address) {
       throw Object.assign(
         new Error("missing required parameter: address (0x EVM address or .eth ENS name)"),
@@ -156,36 +152,44 @@ const routes = {
   "/health": async () => ({
     ok: true,
     service: "plumbline",
-    version: "0.3.0",
+    version: "0.3.1",
     started_at: STARTED_AT,
     as_of: new Date().toISOString(),
     stats,
   }),
 };
 
-function recordStat(pathname, ok, queryStr, ms, errorMsg) {
+// Public /health must never leak caller query strings or free-text errors:
+// stats record only safe enumerated codes.
+function errorCodeFor(e) {
+  const http = e?.http;
+  if (http === 400) return "E_BAD_INPUT";
+  if (http === 404) return "E_NOT_FOUND";
+  if (http === 502 || http === 503 || e instanceof RpcError) return "E_UPSTREAM";
+  return "E_INTERNAL";
+}
+
+function recordStat(pathname, ok, queryStr, ms, errorCode) {
+  if (pathname === "/health") return;
   stats.requests++;
   if (ok) stats.ok++;
   else stats.errors++;
   const bucket = (stats.by_path[pathname] ||= { ok: 0, error: 0 });
   if (ok) bucket.ok++;
   else bucket.error++;
+  console.log(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      path: pathname,
+      query: queryStr,
+      status: ok ? "ok" : "error",
+      ms,
+      ...(errorCode ? { error_code: errorCode } : {}),
+    })
+  );
   if (!ok) {
-    // Public /health surface: never record raw caller query strings here.
-    stats.recent_errors.push({ ts: new Date().toISOString(), path: pathname, ms, error: errorMsg });
+    stats.recent_errors.push({ ts: new Date().toISOString(), path: pathname, ms, error_code: errorCode });
     if (stats.recent_errors.length > 20) stats.recent_errors.shift();
-  }
-  if (pathname !== "/health") {
-    console.log(
-      JSON.stringify({
-        ts: new Date().toISOString(),
-        path: pathname,
-        query: queryStr,
-        status: ok ? "ok" : "error",
-        ms,
-        ...(errorMsg ? { error: errorMsg } : {}),
-      })
-    );
   }
 }
 
@@ -209,14 +213,14 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(out));
   } catch (e) {
     const ms = Date.now() - started;
-    recordStat(url.pathname, false, url.search, ms, e.message);
+    recordStat(url.pathname, false, url.search, ms, errorCodeFor(e));
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ signal_status: "error", error: e.message, path: url.pathname }));
   }
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`plumbline v0.3 listening on http://${HOST}:${PORT} — paths: ${Object.keys(routes).join(", ")}`);
+  console.log(`plumbline v0.3.1 listening on http://${HOST}:${PORT} — paths: ${Object.keys(routes).join(", ")}`);
 });
 
 for (const sig of ["SIGTERM", "SIGINT"]) {

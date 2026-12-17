@@ -7,7 +7,7 @@
 //     parentProtocol aggregate so "Aave" returns all versions combined while
 //     "Aave V3" returns that deployment only.
 
-import { evidenceHash, USER_AGENT } from "./rpc.mjs";
+import { evidenceHash, USER_AGENT, RpcError } from "./rpc.mjs";
 
 const LLAMA_CHAINS_URL = "https://api.llama.fi/v2/chains";
 const LLAMA_PROTOCOLS_URL = "https://api.llama.fi/protocols";
@@ -16,11 +16,14 @@ const DEXSCREENER_TOKEN_URL = "https://api.dexscreener.com/latest/dex/tokens/";
 const GECKO_POOLS_URL = "https://api.geckoterminal.com/api/v2/networks/";
 
 const CACHE_TTL_MS = 60_000;
-const cache = new Map();
+const CACHE_MAX = 200;
+const cache = new Map(); // insertion-ordered; oldest evicted at CACHE_MAX
 
 async function cachedJson(url, { timeoutMs = 15000 } = {}) {
   const hit = cache.get(url);
-  if (hit && Date.now() - hit.ts < CACHE_TTL_MS) return hit.data;
+  if (hit && Date.now() - hit.ts < CACHE_TTL_MS) {
+    return { data: hit.data, cacheAgeSec: Math.max(0, Math.round((Date.now() - hit.ts) / 1000)) };
+  }
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -28,10 +31,15 @@ async function cachedJson(url, { timeoutMs = 15000 } = {}) {
       signal: ctrl.signal,
       headers: { accept: "application/json", "user-agent": USER_AGENT },
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+    if (!res.ok) throw new RpcError(`HTTP ${res.status} from ${url}`);
     const data = await res.json();
+    cache.delete(url);
+    if (cache.size >= CACHE_MAX) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
     cache.set(url, { ts: Date.now(), data });
-    return data;
+    return { data, cacheAgeSec: 0 };
   } finally {
     clearTimeout(t);
   }
@@ -179,9 +187,13 @@ const GECKO_NET_FOR_TVL = {
 async function tokenPoolTvl(tokenAddress, chain, asOf) {
   const chainCanon = chain ? canonChain(chain) : null;
   const pools = [];
+  const cacheAges = [];
+  let providersSucceeded = 0;
 
   try {
-    const d = await cachedJson(`${DEXSCREENER_TOKEN_URL}${tokenAddress}`, { timeoutMs: 12000 });
+    const { data: d, cacheAgeSec } = await cachedJson(`${DEXSCREENER_TOKEN_URL}${tokenAddress}`, { timeoutMs: 12000 });
+    providersSucceeded++;
+    cacheAges.push(cacheAgeSec);
     for (const p of d?.pairs || []) {
       const liq = Number(p?.liquidity?.usd);
       if (!Number.isFinite(liq) || liq <= 0) continue;
@@ -200,10 +212,12 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
   const geckoNet = chainCanon ? GECKO_NET_FOR_TVL[chainCanon] : null;
   if (geckoNet) {
     try {
-      const g = await cachedJson(
+      const { data: g, cacheAgeSec } = await cachedJson(
         `${GECKO_POOLS_URL}${geckoNet}/tokens/${tokenAddress.toLowerCase()}/pools`,
         { timeoutMs: 12000 }
       );
+      providersSucceeded++;
+      cacheAges.push(cacheAgeSec);
       for (const item of g?.data || []) {
         const a = item?.attributes || {};
         const liq = Number(a.reserve_in_usd);
@@ -221,6 +235,12 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
     }
   }
 
+  if (providersSucceeded === 0) {
+    const err = new Error(`DEX pool liquidity unavailable for ${tokenAddress}: all upstream providers failed`);
+    err.http = 502;
+    throw err;
+  }
+
   // Dedupe by chain + pair contract address across both indexers.
   const seen = new Set();
   const deduped = [];
@@ -234,6 +254,10 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
   const filtered = chainCanon ? deduped.filter((p) => p.chainCanon === chainCanon) : deduped;
   const totalUsd = deduped.reduce((s, p) => s + p.liquidityUsd, 0);
   const chainUsd = chainCanon ? filtered.reduce((s, p) => s + p.liquidityUsd, 0) : null;
+  const globalUsd = round2(totalUsd);
+  // With a chain filter the requested scope is primary; the all-chain total
+  // is exposed separately as global_tvl_usd.
+  const scopedUsd = chainCanon ? round2(chainUsd) : globalUsd;
   const top = [...filtered]
     .sort((a, b) => b.liquidityUsd - a.liquidityUsd)
     .slice(0, 5)
@@ -243,20 +267,23 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
   const chainNote = chainCanon
     ? `; $${round2(chainUsd).toLocaleString("en-US")} of it on ${chain}`
     : "";
-  const answer = `Token ${tokenAddress} has $${round2(totalUsd).toLocaleString("en-US")} total DEX liquidity across ${deduped.length} pool(s)${chainNote}.`;
+  const answer = `Token ${tokenAddress} has $${globalUsd.toLocaleString("en-US")} total DEX liquidity across ${deduped.length} pool(s)${chainNote}.`;
+  const noPools = deduped.length === 0;
   return {
     answer,
     protocol_or_chain: tokenAddress,
-    tvl_usd: round2(totalUsd),
+    tvl_usd: scopedUsd,
+    global_tvl_usd: globalUsd,
     chain_tvl_usd: chainUsd == null ? null : round2(chainUsd),
     pool_count: filtered.length,
     top_pools: top,
     as_of: asOf,
     source: sources,
+    cache_age_sec: cacheAges.length ? Math.max(...cacheAges) : 0,
     evidence_sha256: evidenceHash({ tokenAddress, chain, pools: deduped.map((p) => [p.chainCanon, p.pairAddress, round2(p.liquidityUsd)]) }),
-    verdict: "verified",
-    confidence: deduped.length === 0 ? 0.5 : 0.95,
-    reason: `Summed finite positive liquidity.usd across ${deduped.length} deduplicated DEX pool(s) from ${sources}${chainCanon ? `, filtered to chain '${chain}'` : ""}.`,
+    verdict: noPools ? "no_pools_found" : "verified",
+    confidence: noPools ? 0.6 : 0.95,
+    reason: `Summed finite positive liquidity.usd across ${deduped.length} deduplicated DEX pool(s) from ${sources}${chainCanon ? `, filtered to chain '${chain}'` : ""}; ${providersSucceeded} upstream provider(s) responded.`,
   };
 }
 
@@ -265,7 +292,7 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
 // ---------------------------------------------------------------------------
 
 async function chainTvl(query, asOf) {
-  const chains = await cachedJson(LLAMA_CHAINS_URL, { timeoutMs: 15000 });
+  const { data: chains, cacheAgeSec } = await cachedJson(LLAMA_CHAINS_URL, { timeoutMs: 15000 });
   const qCanon = canonChain(query);
   const list = Array.isArray(chains) ? chains : [];
   const matches = list.filter(
@@ -282,9 +309,11 @@ async function chainTvl(query, asOf) {
     answer,
     protocol_or_chain: entry.name,
     tvl_usd: tvl,
+    global_tvl_usd: tvl,
     chain_tvl_usd: tvl,
     as_of: asOf,
     source: LLAMA_CHAINS_URL,
+    cache_age_sec: cacheAgeSec,
     evidence_sha256: evidenceHash(entry),
     verdict: "verified",
     confidence: 1.0,
@@ -380,26 +409,46 @@ export function resolveProtocolSlug(query, list) {
 }
 
 async function protocolTvl(query, chain, asOf) {
-  const protocols = await cachedJson(LLAMA_PROTOCOLS_URL, { timeoutMs: 25000 });
+  const { data: protocols, cacheAgeSec: listAge } = await cachedJson(LLAMA_PROTOCOLS_URL, { timeoutMs: 25000 });
   const list = Array.isArray(protocols) ? protocols : [];
   const { targetSlug, isParentProtocol } = resolveProtocolSlug(query, list);
 
   const url = `${LLAMA_PROTOCOL_URL}${targetSlug}`;
-  const data = await cachedJson(url, { timeoutMs: 20000 });
+  const { data, cacheAgeSec: detailAge } = await cachedJson(url, { timeoutMs: 20000 });
+  const cacheAgeSec = Math.max(listAge, detailAge);
 
   const cleanChainTvls = extractCleanChainTvls(data?.currentChainTvls);
   const tvlTail = Array.isArray(data?.tvl) ? data.tvl[data.tvl.length - 1] : null;
-  let tvlUsd = Number(tvlTail?.totalLiquidityUSD);
-  if (!Number.isFinite(tvlUsd) || tvlUsd < 0) {
-    tvlUsd = Object.values(cleanChainTvls).reduce((s, v) => s + (Number(v) || 0), 0);
+  let globalTvlUsd = Number(tvlTail?.totalLiquidityUSD);
+  if (!Number.isFinite(globalTvlUsd) || globalTvlUsd < 0) {
+    globalTvlUsd = Object.values(cleanChainTvls).reduce((s, v) => s + (Number(v) || 0), 0);
   }
+  const globalRounded = round2(globalTvlUsd);
 
   const chainCanon = chain ? canonChain(chain) : null;
   let chainTvlUsd = null;
   let matchedChain = null;
+  let verdict = "verified";
+  let confidence = 1.0;
+  let answer;
   if (chainCanon) {
     matchedChain = Object.keys(cleanChainTvls).find((k) => canonChain(k) === chainCanon) || null;
-    chainTvlUsd = matchedChain ? round2(cleanChainTvls[matchedChain]) : 0;
+    if (matchedChain) {
+      // The requested scope is the primary scored field; the global total is
+      // preserved separately.
+      chainTvlUsd = round2(cleanChainTvls[matchedChain]);
+      answer = `${data?.name || targetSlug} TVL on ${matchedChain} is $${chainTvlUsd.toLocaleString("en-US")} (global ${data?.name || targetSlug} TVL across all chains: $${globalRounded.toLocaleString("en-US")}) (DefiLlama).`;
+    } else {
+      // No listing for this chain is not proof of zero deployment — report it
+      // honestly instead of claiming a verified zero.
+      chainTvlUsd = 0;
+      verdict = "chain_not_listed";
+      confidence = 0.7;
+      answer = `no DefiLlama TVL entry found for ${data?.name || targetSlug} on '${chain}' (global ${data?.name || targetSlug} TVL: $${globalRounded.toLocaleString("en-US")}).`;
+    }
+  } else {
+    const parentNote = isParentProtocol ? " (combined parent protocol across versions)" : "";
+    answer = `${data?.name || targetSlug} has $${globalRounded.toLocaleString("en-US")} total DeFi TVL${parentNote} (DefiLlama).`;
   }
 
   const chainTvls = Object.entries(cleanChainTvls)
@@ -408,28 +457,24 @@ async function protocolTvl(query, chain, asOf) {
     .map(([c, v]) => ({ chain: c, tvl_usd: round2(v) }));
 
   const name = data?.name || targetSlug;
-  const parentNote = isParentProtocol ? " (combined parent protocol across versions)" : "";
-  const chainNote = chainCanon
-    ? matchedChain
-      ? `; $${chainTvlUsd.toLocaleString("en-US")} of it on ${matchedChain}`
-      : `; not deployed on '${chain}' (0)`
-    : "";
-  const answer = `${name} has $${round2(tvlUsd).toLocaleString("en-US")} total DeFi TVL${parentNote}${chainNote} (DefiLlama).`;
+  const reason = `DefiLlama ${url}${isParentProtocol ? " parent aggregate" : ""}${chainCanon ? `; chain filter '${chain}'${matchedChain ? ` matched '${matchedChain}'` : " matched no deployment"}` : ""}; lists cached up to 60s.`;
   return {
     answer,
     protocol_or_chain: name,
     slug: targetSlug,
     is_parent_protocol: isParentProtocol,
-    tvl_usd: round2(tvlUsd),
-    chain_tvl_usd: chainTvlUsd,
+    tvl_usd: chainCanon ? chainTvlUsd : globalRounded,
+    global_tvl_usd: globalRounded,
+    chain_tvl_usd: chainCanon ? chainTvlUsd : null,
     chain: matchedChain,
     chain_tvls: chainTvls,
     as_of: asOf,
     source: url,
+    cache_age_sec: cacheAgeSec,
     evidence_sha256: evidenceHash({ slug: targetSlug, name, tvlTail, cleanChainTvls, chain: matchedChain }),
-    verdict: "verified",
-    confidence: 1.0,
-    reason: `DefiLlama ${url}${isParentProtocol ? " parent aggregate" : ""}${chainCanon ? `; chain filter '${chain}'${matchedChain ? ` matched '${matchedChain}'` : " matched no deployment"}` : ""}; lists cached up to 60s.`,
+    verdict,
+    confidence,
+    reason,
   };
 }
 

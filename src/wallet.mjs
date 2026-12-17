@@ -8,8 +8,10 @@
 import { GAS_CHAINS, CHAIN_META, normalizeGasChain } from "./gas.mjs";
 import { rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
 import {
+  TOKENS,
   parseDecimalsHex,
   scaleTokenUnits,
+  formatExactDecimal,
   decodeAbiString,
   resolveTokenStatic,
   resolveTokenDynamic,
@@ -120,6 +122,28 @@ export function isValidEvmAddress(raw) {
   return /^0x[0-9a-fA-F]{40}$/.test(String(raw || "").trim());
 }
 
+/**
+ * Well-formed .eth ENS names only: lowercase ASCII labels of [a-z0-9-],
+ * no empty labels, no leading/trailing hyphens, must end in .eth.
+ * Throws http 400 on anything malformed.
+ */
+export function validateEnsName(raw) {
+  const bad = (msg) => {
+    throw Object.assign(new Error(`invalid ENS name '${raw}': ${msg}`), { http: 400 });
+  };
+  const name = String(raw ?? "").trim().toLowerCase();
+  if (!name) bad("empty");
+  if (/[\x00-\x1f\x7f]/.test(name) || /\s/.test(name)) bad("must be printable ASCII without spaces");
+  if (!/^[\x20-\x7e]+$/.test(name)) bad("must be ASCII");
+  if (!name.endsWith(".eth")) bad("must end in .eth");
+  for (const label of name.split(".")) {
+    if (!label) bad("contains an empty label");
+    if (label.startsWith("-") || label.endsWith("-")) bad(`label '${label}' starts or ends with '-'`);
+    if (!/^[a-z0-9-]+$/.test(label)) bad(`label '${label}' has characters outside [a-z0-9-]`);
+  }
+  return name;
+}
+
 // ---------------------------------------------------------------------------
 // ENS resolution
 // ---------------------------------------------------------------------------
@@ -166,7 +190,18 @@ export async function resolveEnsName(name, { endpoints = ENS_ENDPOINTS } = {}) {
           { timeoutMs: 6000 }
         ).catch(() => null);
         const addr = wordToAddress(addrRes?.result);
-        if (addr) return { address: addr, ens_name: candidate, source: `ENS registry on-chain (${ENS_REGISTRY})` };
+        if (addr) {
+          let resolutionBlock = null;
+          try {
+            resolutionBlock = Number(BigInt(bn.result));
+          } catch { /* keep null */ }
+          return {
+            address: addr,
+            ens_name: candidate,
+            source: `ENS registry on-chain (${ENS_REGISTRY})`,
+            resolution_block: resolutionBlock,
+          };
+        }
       }
     } catch {
       /* on-chain path failed; try the public resolver API */
@@ -183,7 +218,7 @@ export async function resolveEnsName(name, { endpoints = ENS_ENDPOINTS } = {}) {
         const body = await res.json();
         const addr = body?.address;
         if (isValidEvmAddress(addr)) {
-          return { address: addr, ens_name: candidate, source: "ensideas ENS resolver" };
+          return { address: addr, ens_name: candidate, source: "ensideas ENS resolver", resolution_block: null };
         }
       }
     } catch {
@@ -191,6 +226,91 @@ export async function resolveEnsName(name, { endpoints = ENS_ENDPOINTS } = {}) {
     }
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Natural-language parameter extraction (shared by server.mjs and tests)
+// ---------------------------------------------------------------------------
+
+const WALLET_CHAIN_RE =
+  /\b(ethereum\s+sepolia|base\s+sepolia|base-sepolia|sepolia|ethereum\s+mainnet|ethereum|eth|mainnet|base\s+mainnet|base|polygon\s+pos|polygon\s+mainnet|polygon|matic|arbitrum\s+one|arbitrum|arb|op\s+mainnet|optimism\s+mainnet|optimism|op|bnb\s+smart\s+chain|binance\s+smart\s+chain|bnb\s+chain|bsc|bnb|avalanche\s+c-chain|avalanche|avax|linea\s+mainnet|linea|scroll\s+mainnet|scroll|gnosis\s+chain|gnosis|xdai|zksync\s+era|zksync|celo|mantle|sonic)\b/i;
+
+const WALLET_ADDR_RE = /0x[0-9a-fA-F]{40}/g;
+const WALLET_ENS_RE =
+  /[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*\.eth\b/gi;
+
+// Union of canonical token symbols across every supported chain's registry.
+const WALLET_TOKEN_SYMS = [
+  ...new Set(Object.values(TOKENS).flatMap((m) => Object.keys(m))),
+].sort((a, b) => b.length - a.length);
+const WALLET_TOKEN_RE = new RegExp(`\\b(?:${WALLET_TOKEN_SYMS.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`, "i");
+
+const WALLET_TOKEN_CTX_RE = /\b(?:token|contract|erc-?20)\b|\bfor\s+token\b/i;
+const WALLET_ADDR_CTX_RE = /\b(?:wallet|address|of|does|hold)\b/i;
+
+function walletTokenFromText(text) {
+  const m = String(text || "").match(WALLET_TOKEN_RE);
+  return m ? m[0] : null;
+}
+
+/**
+ * Pull { address, chain, token } out of a natural-language wallet query.
+ * Two 0x subjects are disambiguated by surrounding context words; a single
+ * subject is always the wallet and is stripped before token scanning so the
+ * address can never be mistaken for the token contract.
+ */
+export function extractWalletParamsFromQuery(rawq) {
+  const text = String(rawq || "");
+  const out = { address: null, chain: null, token: null };
+
+  const cm = text.match(WALLET_CHAIN_RE);
+  if (cm) out.chain = cm[1];
+
+  const subjects = [];
+  for (const re of [WALLET_ADDR_RE, WALLET_ENS_RE]) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(text))) {
+      subjects.push({ value: m[0], index: m.index, raw: m[0] });
+    }
+  }
+  subjects.sort((a, b) => a.index - b.index);
+
+  if (subjects.length === 1) {
+    out.address = subjects[0].value;
+    const remainder = text.replace(subjects[0].raw, " ");
+    out.token = walletTokenFromText(remainder);
+    return out;
+  }
+  if (subjects.length >= 2) {
+    const [s1, s2] = subjects;
+    const ctx = (s) => text.slice(Math.max(0, s.index - 48), s.index);
+    const c1 = ctx(s1);
+    const c2 = ctx(s2);
+    const s1Token = WALLET_TOKEN_CTX_RE.test(c1);
+    const s2Token = WALLET_TOKEN_CTX_RE.test(c2);
+    if (s1Token && !s2Token) {
+      out.token = s1.value;
+      out.address = s2.value;
+    } else if (s2Token && !s1Token) {
+      out.token = s2.value;
+      out.address = s1.value;
+    } else {
+      const s1Addr = WALLET_ADDR_CTX_RE.test(c1);
+      const s2Addr = WALLET_ADDR_CTX_RE.test(c2);
+      if (s1Addr || !s2Addr) {
+        out.address = s1.value;
+        out.token = s2.value;
+      } else {
+        out.address = s2.value;
+        out.token = s1.value;
+      }
+    }
+    return out;
+  }
+  // No address/ENS at all: still surface chain + any token symbol.
+  out.token = walletTokenFromText(text);
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -202,33 +322,23 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
   const meta = CHAIN_META[chain];
   const endpoints = GAS_CHAINS[chain];
 
-  const blkRes = await rpcCall(endpoints, "eth_blockNumber", [], { timeoutMs: 4000 });
-  const blockTag = blkRes.result;
-  const blockNumber = Number(BigInt(blockTag));
-  const ordered = [blkRes.endpoint, ...endpoints.filter((e) => e !== blkRes.endpoint)];
-
-  let blockPinned = true;
-  const pinned = async (data, to) => {
-    try {
-      return await rpcCall(ordered, "eth_call", [{ to, data }, blockTag], { timeoutMs: 8000 });
-    } catch {
-      blockPinned = false;
-      return rpcCall(ordered, "eth_call", [{ to, data }, "latest"], { timeoutMs: 8000 });
-    }
-  };
-
   const rawAddr = String(addressRaw ?? "").trim();
   let address = null;
   let ensName = null;
+  let ensSource = null;
+  let ensBlock = null;
   if (isValidEvmAddress(rawAddr)) {
     address = rawAddr;
   } else {
-    const resolved = await resolveEnsName(rawAddr);
+    const ens = validateEnsName(rawAddr);
+    const resolved = await resolveEnsName(ens);
     if (!resolved) {
       throw Object.assign(new Error(`invalid address or unresolvable ENS name '${addressRaw}'`), { http: 400 });
     }
     address = resolved.address;
     ensName = resolved.ens_name;
+    ensSource = resolved.source ?? null;
+    ensBlock = resolved.resolution_block ?? null;
   }
   const who = ensName ? `${ensName} (${address})` : address;
   const addrWord = address.slice(2).toLowerCase();
@@ -240,23 +350,45 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
   if (chain === "gnosis") nativeNames.add("xdai");
   const isNative = tok === "" || nativeNames.has(tok.toLowerCase());
 
+  const pinAttempt = async () => {
+    const blkRes = await rpcCall(endpoints, "eth_blockNumber", [], { timeoutMs: 4000 });
+    const tag = blkRes.result;
+    const ordered = [blkRes.endpoint, ...endpoints.filter((e) => e !== blkRes.endpoint)];
+    return { tag, blockNumber: Number(BigInt(tag)), ordered };
+  };
+
   if (isNative) {
-    const balRes = await rpcCall(ordered, "eth_getBalance", [address, blockTag], { timeoutMs: 8000 }).catch(async () => {
+    let blockPinned = true;
+    let blockNumber = null;
+    let usedTag = null;
+    let balRes = null;
+    try {
+      const pin = await pinAttempt();
+      usedTag = pin.tag;
+      blockNumber = pin.blockNumber;
+      balRes = await rpcCall(pin.ordered, "eth_getBalance", [address, usedTag], { timeoutMs: 8000 });
+    } catch {
       blockPinned = false;
-      return rpcCall(ordered, "eth_getBalance", [address, "latest"], { timeoutMs: 8000 });
-    });
+      usedTag = "latest";
+      balRes = await rpcCall(endpoints, "eth_getBalance", [address, "latest"], { timeoutMs: 8000 });
+    }
     const raw = BigInt(balRes.result);
     const { num, str } = scaleTokenUnits(raw, 18, 6);
-    const answer = `Balance of ${who} on ${meta.label}: ${str} ${meta.native} at block ${blockNumber}.`;
+    const exact = formatExactDecimal(raw, 18);
+    const blkNote = blockPinned && blockNumber != null ? ` at block ${blockNumber}` : "";
+    const answer = `Balance of ${who} on ${meta.label}: ${str} ${meta.native}${blkNote}.`;
     return {
       answer,
       address,
       ens_name: ensName,
+      ens_resolver_source: ensSource,
+      ens_resolution_block: ensBlock,
       chain,
       chain_id: meta.id,
       balance: num,
       balance_str: str,
       balance_raw: raw.toString(),
+      balance_exact: exact,
       token_symbol: meta.native,
       token_address: null,
       decimals: 18,
@@ -264,10 +396,10 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
       block_pinned: blockPinned,
       as_of: asOf,
       source: balRes.endpoint,
-      evidence_sha256: evidenceHash({ chain, address, blockTag, balanceHex: balRes.result, blockPinned }),
+      evidence_sha256: evidenceHash({ chain, address, blockTag: usedTag, balanceHex: balRes.result, blockPinned }),
       verdict: "verified",
       confidence: blockPinned ? 1.0 : 0.9,
-      reason: `Direct eth_getBalance pinned to block ${blockNumber} on ${chain}; native ${meta.native} has 18 decimals.`,
+      reason: `Direct eth_getBalance ${blockPinned ? `pinned to block ${blockNumber}` : "at latest block (pinned read unavailable)"} on ${chain}; native ${meta.native} has 18 decimals.`,
     };
   }
 
@@ -288,11 +420,48 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
   }
 
   const balanceData = "0x70a08231" + "0".repeat(24) + addrWord; // balanceOf(address)
-  const [balRes, decRes, symRes] = await Promise.all([
-    pinned(balanceData, tokenAddress),
-    pinned("0x313ce567", tokenAddress).catch(() => null), // decimals()
-    tokenSymbol ? Promise.resolve(null) : pinned("0x95d89b41", tokenAddress).catch(() => null), // symbol()
-  ]);
+  const DECIMALS_DATA = "0x313ce567";
+  const SYMBOL_DATA = "0x95d89b41";
+  const needSymbol = !tokenSymbol;
+
+  // balanceOf + decimals + symbol(if needed) always read at ONE blockTag —
+  // never mix pinned and "latest" state inside a single answer.
+  const readSet = (ordered, tag) =>
+    Promise.all([
+      rpcCall(ordered, "eth_call", [{ to: tokenAddress, data: balanceData }, tag], { timeoutMs: 8000 }),
+      rpcCall(ordered, "eth_call", [{ to: tokenAddress, data: DECIMALS_DATA }, tag], { timeoutMs: 8000 }),
+      needSymbol
+        ? rpcCall(ordered, "eth_call", [{ to: tokenAddress, data: SYMBOL_DATA }, tag], { timeoutMs: 8000 }).catch(() => null)
+        : Promise.resolve(null),
+    ]).then(([balRes, decRes, symRes]) => ({ balRes, decRes, symRes }));
+
+  let blockPinned = true;
+  let blockNumber = null;
+  let usedTag = null;
+  let reads = null;
+  let lastErr = null;
+  for (let i = 0; i < 2 && !reads; i++) {
+    try {
+      const pin = await pinAttempt();
+      const r = await readSet(pin.ordered, pin.tag);
+      usedTag = pin.tag;
+      blockNumber = pin.blockNumber;
+      reads = r;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  if (!reads) {
+    blockPinned = false;
+    usedTag = "latest";
+    try {
+      reads = await readSet(endpoints, "latest");
+    } catch (e) {
+      throw lastErr || e;
+    }
+  }
+  const { balRes, decRes, symRes } = reads;
+
   if (!/^0x[0-9a-fA-F]{64}$/.test(balRes.result)) {
     throw Object.assign(new Error(`no ERC-20 balanceOf() at ${tokenAddress} on ${chain}`), { http: 400 });
   }
@@ -302,18 +471,25 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
     throw Object.assign(new Error(`cannot verify ERC-20 decimals() for ${tokenAddress} on ${chain}`), { http: 502 });
   }
   const symbol = tokenSymbol || decodeAbiString(symRes?.result) || null;
+  const symbolOnChain = !tokenSymbol && decodeAbiString(symRes?.result) != null;
   const { num, str } = scaleTokenUnits(raw, dec, 6);
+  const exact = formatExactDecimal(raw, dec);
   const label = symbol ? `${symbol} (${tokenAddress})` : `token ${tokenAddress}`;
-  const answer = `Balance of ${who} in ${label} on ${meta.label}: ${str} ${symbol || "tokens"} at block ${blockNumber}.`;
+  const blkNote = blockPinned && blockNumber != null ? ` at block ${blockNumber}` : "";
+  const answer = `Balance of ${who} in ${label} on ${meta.label}: ${str} ${symbol || "tokens"}${blkNote}.`;
+  const callsNote = `balanceOf/decimals${symbolOnChain ? "/symbol" : ""}`;
   return {
     answer,
     address,
     ens_name: ensName,
+    ens_resolver_source: ensSource,
+    ens_resolution_block: ensBlock,
     chain,
     chain_id: meta.id,
     balance: num,
     balance_str: str,
     balance_raw: raw.toString(),
+    balance_exact: exact,
     token_symbol: symbol,
     token_address: tokenAddress,
     decimals: dec,
@@ -321,9 +497,9 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
     block_pinned: blockPinned,
     as_of: asOf,
     source: balRes.endpoint,
-    evidence_sha256: evidenceHash({ chain, address, tokenAddress, blockTag, balanceHex: balRes.result, decimals: dec, blockPinned }),
+    evidence_sha256: evidenceHash({ chain, address, tokenAddress, blockTag: usedTag, balanceHex: balRes.result, decimals: dec, blockPinned }),
     verdict: "verified",
     confidence: blockPinned ? 1.0 : 0.9,
-    reason: `Direct on-chain eth_call balanceOf/decimals/symbol pinned to block ${blockNumber} on ${chain}${blockPinned ? "" : " (latest fallback)"}; BigInt scaling.`,
+    reason: `Direct on-chain eth_call ${callsNote} ${blockPinned ? `pinned to block ${blockNumber}` : "at latest block (pinned read unavailable)"} on ${chain}; BigInt scaling.`,
   };
 }

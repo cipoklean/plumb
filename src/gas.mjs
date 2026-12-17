@@ -130,20 +130,28 @@ export function normalizeGasChain(raw) {
 
 /**
  * Honest quorum confidence from the wei samples the RPC peers returned.
- * Agreement means every sample sits within max(25% of the median, 0.05 gwei)
- * of each other; a lone peer or a wide spread never claims full confidence.
+ * Agreement means every sample sits within max(25% of the true median,
+ * 0.005 gwei) of each other; a lone peer or a wide spread never claims full
+ * confidence. The 0.005 gwei floor keeps cheap L2s honest — a 3x spread at
+ * 0.02 gwei is disagreement, not noise.
  */
 export function computeQuorumConfidence(weiSamples) {
   const sorted = (weiSamples || []).map((v) => BigInt(v)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  if (sorted.length <= 1) return { confidence: 0.8, quorum_agreed: false, spread_ratio: 0 };
+  const n = sorted.length;
+  if (n === 0) {
+    return { confidence: 0.8, quorum_agreed: false, spread_ratio: 0, median_wei: 0n, sources_responded: 0, sources_agreed: 0 };
+  }
   const min = sorted[0];
-  const max = sorted[sorted.length - 1];
-  const median = sorted[Math.floor(sorted.length / 2)];
+  const max = sorted[n - 1];
+  const mid = Math.floor(n / 2);
+  const median = n % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2n;
   const diff = max - min;
-  const tol = median / 4n > 50_000_000n ? median / 4n : 50_000_000n;
+  const tol = median / 4n > 5_000_000n ? median / 4n : 5_000_000n;
   const spreadRatio = median > 0n ? round6(Number(diff) / Number(median)) : 0;
-  if (diff <= tol) return { confidence: 1.0, quorum_agreed: true, spread_ratio: spreadRatio };
-  return { confidence: 0.85, quorum_agreed: false, spread_ratio: spreadRatio };
+  const base = { spread_ratio: spreadRatio, median_wei: median, sources_responded: n };
+  if (n === 1) return { ...base, confidence: 0.8, quorum_agreed: false, sources_agreed: 0 };
+  if (diff <= tol) return { ...base, confidence: 1.0, quorum_agreed: true, sources_agreed: n };
+  return { ...base, confidence: 0.85, quorum_agreed: false, sources_agreed: 0 };
 }
 
 async function nativeSpotUsd(symbol) {
@@ -181,8 +189,8 @@ export async function gasPrice(chainRaw) {
   ]);
 
   const weiSamples = quorumHits.map((h) => BigInt(h.result)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const medianWei = weiSamples[Math.floor(weiSamples.length / 2)];
   const quorum = computeQuorumConfidence(weiSamples);
+  const medianWei = quorum.median_wei;
   const gasGwei = round6(Number(medianWei) / WEI_PER_GWEI);
   const transferNative = round9((gasGwei * 21000) / 1e9);
   const transferFeeUsd = spotUsd != null ? round6((gasGwei * 21000 * spotUsd) / 1e9) : null;
@@ -217,11 +225,11 @@ export async function gasPrice(chainRaw) {
       ? `Base fee ${baseFeeGwei} gwei, priority ${priorityFeeGwei ?? 0} gwei.`
       : `Legacy gas pricing (no EIP-1559 burn base fee).`;
   const peerNote =
-    weiSamples.length <= 1
+    quorum.sources_responded <= 1
       ? "single-RPC fallback (only one endpoint answered)"
       : quorum.quorum_agreed
-        ? `RPC quorum agreed across ${quorumHits.length} node(s)`
-        : `RPC samples spread ${quorum.spread_ratio} across ${quorumHits.length} node(s), above tolerance`;
+        ? `RPC quorum agreed across ${quorum.sources_agreed} node(s)`
+        : `RPC samples disagreed: observed ${round6(Number(weiSamples[0]) / WEI_PER_GWEI)}-${round6(Number(weiSamples[weiSamples.length - 1]) / WEI_PER_GWEI)} gwei across ${quorum.sources_responded} node(s), spread ${quorum.spread_ratio} above tolerance`;
   const reason = `${feeNote} ${peerNote}${meta.l2 ? "; excludes L1 data fee" : ""}. Live transaction fee level, not token price.`;
 
   return {
@@ -238,7 +246,8 @@ export async function gasPrice(chainRaw) {
     transfer_fee_usd: transferFeeUsd,
     native_token: meta.native,
     as_of: asOf,
-    sources_agreed: quorumHits.length,
+    sources_responded: quorum.sources_responded,
+    sources_agreed: quorum.sources_agreed,
     source: quorumHits.map((h) => h.endpoint).join(", "),
     evidence_sha256: evidenceHash({ chain, blockNumber, blockHash, quorum: quorumHits }),
     verdict: "gas_price",
