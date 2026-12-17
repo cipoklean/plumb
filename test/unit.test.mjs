@@ -4,15 +4,18 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { epochOrNull, normalizeValidatorId } from "../src/beacon.mjs";
-import { normalizeGasChain, round6 } from "../src/gas.mjs";
+import { normalizeGasChain, computeQuorumConfidence, round6 } from "../src/gas.mjs";
 import {
   normalizeChain,
   parseTokenAndChain,
   resolveTokenStatic,
   scaleTokenUnits,
   decodeAbiString,
+  parseDecimalsHex,
   TOKENS,
 } from "../src/token.mjs";
+import { ensNamehash, keccak256Hex, isValidEvmAddress } from "../src/wallet.mjs";
+import { extractCleanChainTvls, parseTvlQuery, resolveProtocolSlug } from "../src/tvl.mjs";
 import { evidenceHash } from "../src/rpc.mjs";
 import { decideValidator, decideToken } from "../scripts/preflight.mjs";
 
@@ -149,6 +152,202 @@ test("preflight decision policy: PASS healthy/0x02, REJECT slashed/zero/concentr
     decideToken({ supply: { signal_status: "error", error: "unsupported chain" }, holders: { signal_status: "error" } }).decision,
     "HOLD"
   );
+});
+
+test("gas chain normalization tolerates real-world L1/L2 aliases and still rejects non-EVM", () => {
+  assert.equal(normalizeGasChain("Arbitrum One Layer 2"), "arbitrum");
+  assert.equal(normalizeGasChain("Arbitrum L2"), "arbitrum");
+  assert.equal(normalizeGasChain("Base Layer 2"), "base");
+  assert.equal(normalizeGasChain("Base L2"), "base");
+  assert.equal(normalizeGasChain("Optimism Layer 2"), "optimism");
+  assert.equal(normalizeGasChain("OP Mainnet L2"), "optimism");
+  assert.equal(normalizeGasChain("Ethereum Layer 1"), "ethereum");
+  assert.equal(normalizeGasChain("Ethereum L1"), "ethereum");
+  assert.equal(normalizeGasChain("Polygon PoS Mainnet"), "polygon");
+  assert.equal(normalizeGasChain("Binance Smart Chain Mainnet"), "bsc");
+  assert.equal(normalizeGasChain("Avalanche C Chain"), "avalanche");
+  assert.equal(normalizeGasChain("base-sepolia"), "base-sepolia");
+  assert.throws(() => normalizeGasChain("solana"), /unsupported chain/);
+  assert.throws(() => normalizeGasChain("Solana L1"), /unsupported chain/);
+  assert.throws(() => normalizeGasChain("bitcoin"), /unsupported chain/);
+});
+
+test("token normalizeChain accepts the same L1/L2 aliases", () => {
+  assert.equal(normalizeChain("Arbitrum One Layer 2"), "arbitrum");
+  assert.equal(normalizeChain("Base L2"), "base");
+  assert.equal(normalizeChain("Optimism Layer 2"), "optimism");
+  assert.equal(normalizeChain("Ethereum L1"), "ethereum");
+  assert.throws(() => normalizeChain("solana"), /unsupported chain/);
+});
+
+test("computeQuorumConfidence is honest about agreement, spread and lone peers", () => {
+  const gwei = (n) => BigInt(n) * 1_000_000_000n;
+  assert.deepEqual(computeQuorumConfidence([gwei(20), gwei(20)]), { confidence: 1.0, quorum_agreed: true, spread_ratio: 0 });
+  const close = computeQuorumConfidence([gwei(20), gwei(21)]);
+  assert.equal(close.confidence, 1.0);
+  assert.equal(close.quorum_agreed, true);
+  const wide = computeQuorumConfidence([gwei(20), gwei(60)]);
+  assert.equal(wide.confidence, 0.85);
+  assert.equal(wide.quorum_agreed, false);
+  assert.ok(wide.spread_ratio > 0);
+  assert.deepEqual(computeQuorumConfidence([gwei(20)]), { confidence: 0.8, quorum_agreed: false, spread_ratio: 0 });
+  assert.deepEqual(computeQuorumConfidence([]), { confidence: 0.8, quorum_agreed: false, spread_ratio: 0 });
+});
+
+test("resolveTokenStatic resolves expanded canonical tokens per chain", () => {
+  assert.equal(resolveTokenStatic("ether.fi ETH", "ethereum").address, TOKENS.ethereum.EETH);
+  assert.equal(resolveTokenStatic("weETH", "ethereum").address, TOKENS.ethereum.WEETH);
+  assert.notEqual(TOKENS.ethereum.EETH, TOKENS.ethereum.WEETH);
+  assert.equal(resolveTokenStatic("cbETH", "ethereum").address, TOKENS.ethereum.CBETH);
+  assert.equal(resolveTokenStatic("rETH", "ethereum").address, TOKENS.ethereum.RETH);
+  assert.equal(resolveTokenStatic("sUSDe", "ethereum").address, TOKENS.ethereum.SUSDE);
+  assert.equal(resolveTokenStatic("WLD", "ethereum").address, TOKENS.ethereum.WLD);
+  assert.equal(resolveTokenStatic("WLD", "optimism").address, TOKENS.optimism.WLD);
+  assert.notEqual(TOKENS.ethereum.WLD, TOKENS.optimism.WLD);
+  assert.equal(resolveTokenStatic("GMX", "arbitrum").address, TOKENS.arbitrum.GMX);
+  assert.equal(resolveTokenStatic("PENDLE", "arbitrum").address, TOKENS.arbitrum.PENDLE);
+  assert.equal(resolveTokenStatic("VIRTUAL", "base").address, TOKENS.base.VIRTUAL);
+  assert.equal(resolveTokenStatic("DEGEN", "base").address, TOKENS.base.DEGEN);
+  assert.equal(resolveTokenStatic("SKY", "ethereum").address, TOKENS.ethereum.SKY);
+  assert.equal(resolveTokenStatic("USDS", "ethereum").address, TOKENS.ethereum.USDS);
+});
+
+test("parseDecimalsHex accepts only canonical 32-byte words in 0..36", () => {
+  assert.equal(parseDecimalsHex("0x" + "0".repeat(62) + "06"), 6);
+  assert.equal(parseDecimalsHex("0x" + "0".repeat(62) + "12"), 18);
+  assert.equal(parseDecimalsHex("0x" + "0".repeat(62) + "24"), 36);
+  assert.equal(parseDecimalsHex("0x" + "0".repeat(62) + "25"), null);
+  assert.equal(parseDecimalsHex("0x"), null);
+  assert.equal(parseDecimalsHex(null), null);
+  assert.equal(parseDecimalsHex(18), null);
+  assert.equal(parseDecimalsHex("0x" + "f".repeat(64)), null);
+});
+
+test("keccak256Hex and ensNamehash match canonical vectors", () => {
+  assert.equal(keccak256Hex(""), "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470");
+  assert.equal(ensNamehash("vitalik.eth"), "0xee6c4522aab0003e8d14cd40a6af439055fd2577951148c14b6cea9a53475835");
+  assert.equal(ensNamehash(""), "0x" + "0".repeat(64));
+  assert.equal(ensNamehash("test.eth"), "0xeb4f647bea6caa36333c816d7b46fdcb05f9466ecacc140ea8c66faf15b3d9f1");
+  assert.ok(isValidEvmAddress("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"));
+  assert.ok(!isValidEvmAddress("vitalik.eth"));
+  assert.ok(!isValidEvmAddress("0x1234"));
+});
+
+test("extractCleanChainTvls keeps base chains and strips modifiers", () => {
+  const clean = extractCleanChainTvls({
+    Ethereum: 30_000_000_000,
+    Arbitrum: 1_000_000_000,
+    Base: 5_000_000_000,
+    "Ethereum-borrowed": 7_000_000_000,
+    "Ethereum-staking": 9_000_000_000,
+    borrowed: 100,
+    pool2: 50,
+    doublecounted: 10,
+    vesting: 5,
+    treasury: 1,
+    offers: 2,
+    liquidstaking: 3,
+    "Not A Chain": "NaN-ish",
+    Negative: -5,
+  });
+  assert.deepEqual(Object.keys(clean).sort(), ["Arbitrum", "Base", "Ethereum"]);
+  assert.equal(clean.Ethereum, 30_000_000_000);
+});
+
+test("parseTvlQuery extracts token address and chain from natural queries", () => {
+  assert.deepEqual(parseTvlQuery("Aave", null), { query: "Aave", tokenAddress: null, chain: null });
+  assert.deepEqual(parseTvlQuery("Aave on Arbitrum", null), { query: "Aave", tokenAddress: null, chain: "Arbitrum" });
+  assert.deepEqual(parseTvlQuery("Aave (Arbitrum)", null), { query: "Aave", tokenAddress: null, chain: "Arbitrum" });
+  const tok = parseTvlQuery("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 on base", null);
+  assert.equal(tok.tokenAddress, "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913");
+  assert.equal(tok.chain, "base");
+  assert.deepEqual(parseTvlQuery("Lido", "ethereum"), { query: "Lido", tokenAddress: null, chain: "ethereum" });
+});
+
+test("resolveProtocolSlug maps aliases, parent aggregates and exact children", () => {
+  const list = [
+    { slug: "aave", name: "Aave" },
+    { slug: "aave-v3", name: "Aave V3", parentProtocol: "parent#aave" },
+    { slug: "uniswap", name: "Uniswap" },
+    { slug: "uniswap-v3", name: "Uniswap V3", parentProtocol: "parent#uniswap" },
+    { slug: "curve-finance", name: "Curve Finance" },
+    { slug: "curve-dex", name: "Curve DEX", parentProtocol: "parent#curve-finance" },
+    { slug: "compound-finance", name: "Compound Finance" },
+    { slug: "compound-v3", name: "Compound V3", parentProtocol: "parent#compound-finance" },
+    { slug: "eigencloud", name: "EigenCloud" },
+    { slug: "eigencloud-restaking", name: "EigenCloud Restaking", parentProtocol: "parent#eigencloud" },
+    { slug: "eigenlayer", name: "EigenLayer" },
+    { slug: "maker", name: "Maker" },
+    { slug: "sky", name: "Sky", parentProtocol: "parent#maker" },
+    { slug: "sushi", name: "SushiSwap" },
+    { slug: "sushi-amm", name: "SushiSwap AMM", parentProtocol: "parent#sushi" },
+    { slug: "ether-fi", name: "Ether.fi" },
+    { slug: "ether-fi-borrow", name: "Ether.fi Borrow", parentProtocol: "parent#ether-fi" },
+    { slug: "rocket-pool", name: "Rocket Pool" },
+    { slug: "yearn", name: "Yearn" },
+    { slug: "yearn-v2", name: "Yearn V2", parentProtocol: "parent#yearn" },
+    { slug: "yearn-finance", name: "Yearn Finance", parentProtocol: "parent#yearn" },
+  ];
+  const cases = [
+    ["Curve", "curve-finance", true],
+    ["Compound", "compound-finance", true],
+    ["EigenLayer", "eigencloud", true],
+    ["MakerDAO", "sky", true],
+    ["Maker", "sky", true],
+    ["Sky", "sky", true],
+    ["SushiSwap", "sushi", true],
+    ["EtherFi", "ether.fi", true],
+    ["ether.fi", "ether.fi", true],
+    ["Ether-Fi", "ether.fi", true],
+    ["Aave", "aave", true],
+    ["Uniswap", "uniswap", true],
+    ["Yearn", "yearn", true],
+    ["Aave V3", "aave-v3", false],
+    ["Uniswap V3", "uniswap-v3", false],
+    ["Curve DEX", "curve-dex", false],
+    ["Rocket Pool", "rocket-pool", false],
+    ["Yearn Finance", "yearn-finance", false],
+  ];
+  for (const [q, slug, isParent] of cases) {
+    const r = resolveProtocolSlug(q, list);
+    assert.equal(r.targetSlug, slug, `${q} resolved to ${r.targetSlug}`);
+    assert.equal(r.isParentProtocol, isParent, `${q} isParentProtocol`);
+  }
+  assert.throws(() => resolveProtocolSlug("NotARealProtocol", list), /unknown DeFi protocol or chain/);
+});
+
+test("miners/plumbline-chain.yaml declares all 5 intents, endpoints, and intent_mapping", () => {
+  const y = readFileSync(new URL("../miners/plumbline-chain.yaml", import.meta.url), "utf8");
+  for (const needle of [
+    "slug: plumbline-chain",
+    "VALIDATOR_PERFORMANCE_VERIFY_GENERAL",
+    "GAS_PRICE_GENERAL",
+    "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL",
+    "WALLET_BALANCE_CHECK_GENERAL",
+    "TVL_LOOKUP_GENERAL",
+    "external_path: /v1/wallet-balance",
+    "external_path: /v1/tvl",
+    "endpoint: /wallet-balance",
+    "endpoint: /tvl",
+    "name: address",
+    "name: protocol",
+    "unit: whole token units",
+    "unit: USD",
+    "protocol_or_chain:",
+    "tvl_usd:",
+    "chain_tvl_usd:",
+    "status_path: signal_status",
+  ]) {
+    assert.ok(y.includes(needle), `YAML missing expected entry: ${needle}`);
+  }
+});
+
+test("server.mjs never records raw caller queries in public recent_errors", () => {
+  const src = readFileSync(new URL("../src/server.mjs", import.meta.url), "utf8");
+  const m = src.match(/recent_errors\.push\(\{[^}]*\}\)/);
+  assert.ok(m, "recent_errors.push not found");
+  assert.ok(!m[0].includes("query"), `recent_errors records caller query: ${m[0]}`);
+  assert.ok(src.includes('version: "0.3.0"'));
 });
 
 test("validator id: plain, float and exponent forms of an integer are accepted; anything else is refused", () => {

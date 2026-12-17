@@ -1,0 +1,1194 @@
+{
+  "captured_at_utc": "2026-12-17T07:44:30.591Z",
+  "mcp_package": "@telegraphprotocol/telegraph-protocol-mcp@2.4.0",
+  "network": "eip155:11155111",
+  "account_before": {
+    "address": "0x51b0228bd9B8BF78CEDB11Cb485BA9F80cCf4655",
+    "network": "eip155:11155111",
+    "usdc_token": "0xcc194e1a843B658526D0D5C431f670028582Ae17",
+    "escrow_contract": "0x72a70e949362670Bf8bceAd24eFC5b8f950aa08b",
+    "wallet_usdc": 3.84,
+    "wallet_eth": 0.019702391092999934,
+    "escrow": {
+      "spendable_usdc": 2,
+      "balance_usdc": 2,
+      "deposited_usdc": 3.25,
+      "unbilled_usdc": 0,
+      "pending_withdrawal_usdc": 0,
+      "withdrawal_status": "none"
+    },
+    "payment_mode": "escrow",
+    "limits": {
+      "max_per_ask_usd": 0.1,
+      "daily_usd": 1,
+      "spent_today_usd": 0
+    },
+    "top_up": "Asks are paid from escrow automatically. To add more, the user runs `npx -y @telegraphprotocol/telegraph-protocol-mcp fund` in a terminal and confirms the amount."
+  },
+  "account_after": {
+    "address": "0x51b0228bd9B8BF78CEDB11Cb485BA9F80cCf4655",
+    "network": "eip155:11155111",
+    "usdc_token": "0xcc194e1a843B658526D0D5C431f670028582Ae17",
+    "escrow_contract": "0x72a70e949362670Bf8bceAd24eFC5b8f950aa08b",
+    "wallet_usdc": 3.84,
+    "wallet_eth": 0.019702391092999934,
+    "escrow": {
+      "spendable_usdc": 1.94,
+      "balance_usdc": 1.96,
+      "deposited_usdc": 3.25,
+      "unbilled_usdc": 0.02,
+      "pending_withdrawal_usdc": 0,
+      "withdrawal_status": "none"
+    },
+    "payment_mode": "escrow",
+    "limits": {
+      "max_per_ask_usd": 0.1,
+      "daily_usd": 1,
+      "spent_today_usd": 0.06
+    },
+    "top_up": "Asks are paid from escrow automatically. To add more, the user runs `npx -y @telegraphprotocol/telegraph-protocol-mcp fund` in a terminal and confirms the amount."
+  },
+  "schemas": {
+    "GAS_PRICE_GENERAL": {
+      "intent": "GAS_PRICE_GENERAL",
+      "kind": "judgment",
+      "description": "Query asks for the current or recent transaction fee level on a named blockchain network. Distinct from the price of that chain's token, which is CRYPTO_PRICE_USD. Example: \"What is the current gas price in Gwei on the Ethereum network?\" or informally \"Polygon fees felt high yesterday, what are they at now?\" → GAS_PRICE_GENERAL. Not: a question with a similar 'it was X yesterday, what about now' shape but no blockchain network named → not GAS_PRICE_GENERAL (a network name like Polygon/Ethereum/Base is not a weather location, don't route this to WEATHER_FORECAST_GENERAL).",
+      "miners": 38,
+      "params": [
+        {
+          "name": "chain",
+          "type": "string",
+          "required": true,
+          "description": "Blockchain network, e.g. ethereum"
+        }
+      ],
+      "answer_fields": [
+        {
+          "name": "chain",
+          "type": "string",
+          "description": "The chain the gas price is for"
+        },
+        {
+          "name": "gas_price_gwei",
+          "type": "number",
+          "unit": "gwei",
+          "description": "Current gas price in gwei"
+        },
+        {
+          "name": "transfer_fee_usd",
+          "type": "number",
+          "unit": "USD",
+          "description": "Estimated US dollar cost of a standard 21,000-gas transfer"
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Timestamp of the reading"
+        }
+      ],
+      "top_ranked": [
+        {
+          "rank": 1,
+          "miner": "truvian-onchain-truth",
+          "score": 0.9552,
+          "status": "active"
+        },
+        {
+          "rank": 2,
+          "miner": "zk-gasfees",
+          "score": 0.9425,
+          "status": "active"
+        },
+        {
+          "rank": 3,
+          "miner": "gaswire-evm-fees",
+          "score": 0.93,
+          "status": "active"
+        },
+        {
+          "rank": 4,
+          "miner": "plumb",
+          "score": 0.8916,
+          "status": "active"
+        },
+        {
+          "rank": 5,
+          "miner": "telegraph-verity-intelligence",
+          "score": 0.8752,
+          "status": "active"
+        }
+      ]
+    },
+    "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL": {
+      "intent": "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL",
+      "kind": "judgment",
+      "description": "Verifies token circulating supply, burnt token balances, and total minted token counts on-chain.",
+      "miners": 33,
+      "params": [
+        {
+          "name": "token",
+          "type": "string",
+          "required": true,
+          "description": "Token symbol or contract address, and its chain"
+        }
+      ],
+      "answer_fields": [
+        {
+          "name": "total_supply",
+          "type": "number",
+          "unit": "whole tokens",
+          "description": "Current total supply of the token, in whole tokens (decimals applied)"
+        }
+      ],
+      "top_ranked": [
+        {
+          "rank": 1,
+          "miner": "txlens",
+          "score": 0.9981,
+          "status": "active"
+        },
+        {
+          "rank": 2,
+          "miner": "a1-preflight",
+          "score": 0.8471,
+          "status": "active"
+        },
+        {
+          "rank": 3,
+          "miner": "praman-compliance-miner",
+          "score": 0.4486,
+          "status": "active"
+        },
+        {
+          "rank": 4,
+          "miner": "livecert",
+          "score": 0.1914,
+          "status": "active"
+        },
+        {
+          "rank": 5,
+          "miner": "plumb",
+          "score": 0.066,
+          "status": "active"
+        }
+      ]
+    },
+    "VALIDATOR_PERFORMANCE_VERIFY_GENERAL": {
+      "intent": "VALIDATOR_PERFORMANCE_VERIFY_GENERAL",
+      "kind": "judgment",
+      "description": "Query names a validator, index or staking operator on a proof-of-stake network and asks for its uptime, attestation or proposal rate, slashing history or staking yield. Example: \"What is the attestation effectiveness and uptime of validator index 412903 over the last 30 days, and has it ever been slashed?\" → VALIDATOR_PERFORMANCE_VERIFY_GENERAL. Not: \"What is the current gas price on ethereum?\" (network fee level) → GAS_PRICE_GENERAL. Not: \"What does a unit of hashrate earn today?\" (proof-of-work mining economics) → MINING_HASHPRICE_VERIFY_GENERAL.",
+      "miners": 28,
+      "params": [
+        {
+          "name": "validator_index",
+          "type": "integer",
+          "required": true,
+          "description": "Ethereum beacon-chain validator index"
+        }
+      ],
+      "answer_fields": [
+        {
+          "name": "effective_balance",
+          "type": "number",
+          "unit": "gwei",
+          "description": "Effective balance of Ethereum beacon-chain validator index {index}, in gwei (32 ETH = 32000000000 gwei)"
+        }
+      ],
+      "top_ranked": [
+        {
+          "rank": 1,
+          "miner": "0-zk-beacon-validator",
+          "score": 1,
+          "status": "active"
+        },
+        {
+          "rank": 2,
+          "miner": "nightshift-validator",
+          "score": 1,
+          "status": "active"
+        },
+        {
+          "rank": 3,
+          "miner": "a1-preflight",
+          "score": 1,
+          "status": "active"
+        },
+        {
+          "rank": 4,
+          "miner": "praman-compliance-miner",
+          "score": 1,
+          "status": "active"
+        },
+        {
+          "rank": 5,
+          "miner": "touchstone-validators",
+          "score": 0.9999,
+          "status": "active"
+        }
+      ]
+    },
+    "WALLET_BALANCE_CHECK_GENERAL": {
+      "intent": "WALLET_BALANCE_CHECK_GENERAL",
+      "kind": "judgment",
+      "description": "Query names a specific blockchain address or ENS name and asks for its current native-coin or token balance on a named chain. A question that merely mentions a wallet without asking what it holds does not qualify. Example: \"What is the balance of vitalik.eth on ethereum?\" or \"How much ETH does 0x6872...de hold on ethereum?\" → WALLET_BALANCE_CHECK_GENERAL. ('How much does address X hold' is a balance question about that one address, even though it uses the word 'hold.') Not: \"How many holders does USDC have on ethereum?\" (asks about the token's holder population, not one address's own holdings) → TOKEN_HOLDER_COUNT_GENERAL.",
+      "miners": 27,
+      "params": [
+        {
+          "name": "address",
+          "type": "string",
+          "required": true,
+          "description": "Address or ENS name"
+        },
+        {
+          "name": "chain",
+          "type": "string",
+          "required": true,
+          "description": "Chain"
+        },
+        {
+          "name": "token",
+          "type": "string",
+          "description": "Token symbol or contract address; empty for the chain's native coin"
+        }
+      ],
+      "answer_fields": [
+        {
+          "name": "address",
+          "type": "string",
+          "description": "The blockchain address whose balance is reported"
+        },
+        {
+          "name": "chain",
+          "type": "string",
+          "description": "The chain the balance is on"
+        },
+        {
+          "name": "balance",
+          "type": "number",
+          "unit": "whole token units",
+          "description": "Balance held, in whole units of the coin or token (not wei)"
+        },
+        {
+          "name": "token_symbol",
+          "type": "string",
+          "description": "Symbol of the coin or token the balance is in"
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Timestamp of the balance reading"
+        }
+      ],
+      "top_ranked": [
+        {
+          "rank": 1,
+          "miner": "praman-compliance-miner",
+          "score": 0.9304,
+          "status": "active"
+        },
+        {
+          "rank": 2,
+          "miner": "txlens",
+          "score": 0.9184,
+          "status": "active"
+        },
+        {
+          "rank": 3,
+          "miner": "livecert",
+          "score": 0.8956,
+          "status": "active"
+        },
+        {
+          "rank": 4,
+          "miner": "zk-wallet",
+          "score": 0.8727,
+          "status": "active"
+        },
+        {
+          "rank": 5,
+          "miner": "a1-preflight",
+          "score": 0.8524,
+          "status": "active"
+        }
+      ]
+    },
+    "TVL_LOOKUP_GENERAL": {
+      "intent": "TVL_LOOKUP_GENERAL",
+      "kind": "judgment",
+      "description": "Query names a specific DeFi protocol, pool or chain and asks for the total value locked in it. Distinct from a token's market capitalisation. Example: \"For the token at contract 0x8335...913 on base, how deep is its own trading liquidity in DEX pools (e.g. Uniswap)? Give this token's pool liquidity in USD.\" → TVL_LOOKUP_GENERAL. Not: a question asking how many addresses hold a token → TOKEN_HOLDER_COUNT_GENERAL.",
+      "miners": 29,
+      "params": [
+        {
+          "name": "protocol",
+          "type": "string",
+          "required": true,
+          "description": "DeFi protocol, pool or chain"
+        }
+      ],
+      "answer_fields": [
+        {
+          "name": "protocol_or_chain",
+          "type": "string",
+          "description": "The DeFi protocol, pool or chain the value locked is for"
+        },
+        {
+          "name": "tvl_usd",
+          "type": "number",
+          "unit": "USD",
+          "description": "Total value locked in US dollars"
+        },
+        {
+          "name": "chain_tvl_usd",
+          "type": "number",
+          "unit": "USD",
+          "description": "The protocol's value locked on the named chain only, in US dollars, when the answer gives it"
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Timestamp of the reading"
+        }
+      ],
+      "top_ranked": [
+        {
+          "rank": 1,
+          "miner": "verireceipt",
+          "score": 0.8121,
+          "status": "active"
+        },
+        {
+          "rank": 2,
+          "miner": "nightshift-tvl",
+          "score": 0.4224,
+          "status": "active"
+        },
+        {
+          "rank": 3,
+          "miner": "telegraph-intent-miner",
+          "score": 0.1762,
+          "status": "active"
+        },
+        {
+          "rank": 4,
+          "miner": "finwire-tvl",
+          "score": 0.1741,
+          "status": "active"
+        },
+        {
+          "rank": 5,
+          "miner": "a1-preflight",
+          "score": 0.0369,
+          "status": "active"
+        }
+      ]
+    },
+    "REGULATORY_FILING_MONITOR_GENERAL": {
+      "intent": "REGULATORY_FILING_MONITOR_GENERAL",
+      "kind": "judgment",
+      "description": "Query names an issuer, ticker or regulator and asks whether a specific statutory filing has appeared, or for what it contains: 10-K, 10-Q, 8-K, exchange disclosures. Example: \"Has Tesla filed its latest 10-Q on SEC EDGAR, on what date was it accepted, and what did it disclose about margins?\" → REGULATORY_FILING_MONITOR_GENERAL. Not: \"What is Tesla's P/E ratio?\" (market data, not the filing) → FINANCIAL_DATA_GENERAL. Not: \"Is Tesla Inc registered and who are its directors?\" (a company register record) → CORPORATE_REGISTRY_LOOKUP_GENERAL.",
+      "miners": 26,
+      "params": [
+        {
+          "name": "entity",
+          "type": "string",
+          "required": true,
+          "description": "Company, product or concern"
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "required": true,
+          "description": "Period to search, e.g. last 12 months"
+        }
+      ],
+      "answer_fields": [
+        {
+          "name": "entity",
+          "type": "string",
+          "description": "The company, product or concern searched"
+        },
+        {
+          "name": "filing_count",
+          "type": "number",
+          "unit": "filings",
+          "description": "Number of matching filings found"
+        },
+        {
+          "name": "filings",
+          "type": "list",
+          "description": "Titles of the matching filings, newest first"
+        },
+        {
+          "name": "urls",
+          "type": "list",
+          "description": "URLs of the matching filings, in the same order"
+        }
+      ],
+      "top_ranked": [
+        {
+          "rank": 1,
+          "miner": "livecert",
+          "score": 0.9944,
+          "status": "active"
+        },
+        {
+          "rank": 2,
+          "miner": "vulnrank-triage",
+          "score": 0.9349,
+          "status": "active"
+        },
+        {
+          "rank": 3,
+          "miner": "telegraph-intent-miner",
+          "score": 0.7085,
+          "status": "active"
+        },
+        {
+          "rank": 4,
+          "miner": "reg-bis",
+          "score": 0.5328,
+          "status": "active"
+        },
+        {
+          "rank": 5,
+          "miner": "a1-preflight",
+          "score": 0.4112,
+          "status": "active"
+        }
+      ]
+    }
+  },
+  "rankings": {
+    "GAS_PRICE_GENERAL": {
+      "epoch": 208,
+      "next_ranking_in": "2m16s",
+      "intents": {
+        "GAS_PRICE_GENERAL": [
+          {
+            "rank": 1,
+            "miner": "truvian-onchain-truth",
+            "score": 0.9552,
+            "status": "active"
+          },
+          {
+            "rank": 2,
+            "miner": "zk-gasfees",
+            "score": 0.9425,
+            "status": "active"
+          },
+          {
+            "rank": 3,
+            "miner": "gaswire-evm-fees",
+            "score": 0.93,
+            "status": "active"
+          },
+          {
+            "rank": 4,
+            "miner": "plumb",
+            "score": 0.8916,
+            "status": "active"
+          },
+          {
+            "rank": 5,
+            "miner": "telegraph-verity-intelligence",
+            "score": 0.8752,
+            "status": "active"
+          }
+        ]
+      }
+    },
+    "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL": {
+      "epoch": 208,
+      "next_ranking_in": "2m15s",
+      "intents": {
+        "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL": [
+          {
+            "rank": 1,
+            "miner": "txlens",
+            "score": 0.9981,
+            "status": "active"
+          },
+          {
+            "rank": 2,
+            "miner": "a1-preflight",
+            "score": 0.8471,
+            "status": "active"
+          },
+          {
+            "rank": 3,
+            "miner": "praman-compliance-miner",
+            "score": 0.4486,
+            "status": "active"
+          },
+          {
+            "rank": 4,
+            "miner": "livecert",
+            "score": 0.1914,
+            "status": "active"
+          },
+          {
+            "rank": 5,
+            "miner": "plumb",
+            "score": 0.066,
+            "status": "active"
+          }
+        ]
+      }
+    },
+    "VALIDATOR_PERFORMANCE_VERIFY_GENERAL": {
+      "epoch": 208,
+      "next_ranking_in": "2m15s",
+      "intents": {
+        "VALIDATOR_PERFORMANCE_VERIFY_GENERAL": [
+          {
+            "rank": 1,
+            "miner": "0-zk-beacon-validator",
+            "score": 1,
+            "status": "active"
+          },
+          {
+            "rank": 2,
+            "miner": "nightshift-validator",
+            "score": 1,
+            "status": "active"
+          },
+          {
+            "rank": 3,
+            "miner": "a1-preflight",
+            "score": 1,
+            "status": "active"
+          },
+          {
+            "rank": 4,
+            "miner": "praman-compliance-miner",
+            "score": 1,
+            "status": "active"
+          },
+          {
+            "rank": 5,
+            "miner": "touchstone-validators",
+            "score": 0.9999,
+            "status": "active"
+          }
+        ]
+      }
+    },
+    "WALLET_BALANCE_CHECK_GENERAL": {
+      "epoch": 208,
+      "next_ranking_in": "2m14s",
+      "intents": {
+        "WALLET_BALANCE_CHECK_GENERAL": [
+          {
+            "rank": 1,
+            "miner": "praman-compliance-miner",
+            "score": 0.9304,
+            "status": "active"
+          },
+          {
+            "rank": 2,
+            "miner": "txlens",
+            "score": 0.9184,
+            "status": "active"
+          },
+          {
+            "rank": 3,
+            "miner": "livecert",
+            "score": 0.8956,
+            "status": "active"
+          },
+          {
+            "rank": 4,
+            "miner": "zk-wallet",
+            "score": 0.8727,
+            "status": "active"
+          },
+          {
+            "rank": 5,
+            "miner": "a1-preflight",
+            "score": 0.8524,
+            "status": "active"
+          }
+        ]
+      }
+    },
+    "TVL_LOOKUP_GENERAL": {
+      "epoch": 208,
+      "next_ranking_in": "2m14s",
+      "intents": {
+        "TVL_LOOKUP_GENERAL": [
+          {
+            "rank": 1,
+            "miner": "verireceipt",
+            "score": 0.8121,
+            "status": "active"
+          },
+          {
+            "rank": 2,
+            "miner": "nightshift-tvl",
+            "score": 0.4224,
+            "status": "active"
+          },
+          {
+            "rank": 3,
+            "miner": "telegraph-intent-miner",
+            "score": 0.1762,
+            "status": "active"
+          },
+          {
+            "rank": 4,
+            "miner": "finwire-tvl",
+            "score": 0.1741,
+            "status": "active"
+          },
+          {
+            "rank": 5,
+            "miner": "a1-preflight",
+            "score": 0.0369,
+            "status": "active"
+          }
+        ]
+      }
+    },
+    "REGULATORY_FILING_MONITOR_GENERAL": {
+      "epoch": 208,
+      "next_ranking_in": "2m13s",
+      "intents": {
+        "REGULATORY_FILING_MONITOR_GENERAL": [
+          {
+            "rank": 1,
+            "miner": "livecert",
+            "score": 0.9944,
+            "status": "active"
+          },
+          {
+            "rank": 2,
+            "miner": "vulnrank-triage",
+            "score": 0.9349,
+            "status": "active"
+          },
+          {
+            "rank": 3,
+            "miner": "telegraph-intent-miner",
+            "score": 0.7085,
+            "status": "active"
+          },
+          {
+            "rank": 4,
+            "miner": "reg-bis",
+            "score": 0.5328,
+            "status": "active"
+          },
+          {
+            "rank": 5,
+            "miner": "a1-preflight",
+            "score": 0.4112,
+            "status": "active"
+          }
+        ]
+      }
+    }
+  },
+  "probes": [
+    {
+      "intent": "GAS_PRICE_GENERAL",
+      "question": "What is the current live gas price on Arbitrum One Layer 2 in gwei?",
+      "ts_utc": "2026-12-17T07:40:40.030Z",
+      "latency_ms": 27408,
+      "response": {
+        "answer": {
+          "answer": "The current gas price on Arbitrum One (chain ID 42161) is 0.02 gwei, or 20,000,000 wei. This is the gas_price_gwei and gasPriceWei value in the provider's stored record, and I checked it against that record directly. The reading is from block 534,089,040, as of 2026-12-17T07:40:21Z. The base fee per gas is 0.0201 gwei (20,100,000 wei). The max priority fee is 0, and the 25th, 50th and 75th percentile priority fees are all 0. The provider reports a max fee of about 0.0402 gwei for a standard EIP-1559 transaction. That is a very low fee level.",
+          "as_of": "2026-12-17T07:40:21.000Z",
+          "chain": "arbitrum",
+          "gas_price_gwei": 0.02
+        },
+        "intent": "GAS_PRICE_GENERAL",
+        "miner": "Truvian Exact On-Chain Truth Engine (id 6194)",
+        "cost_usd": 0.01,
+        "payments": [
+          {
+            "miner": "truvian-onchain-truth",
+            "intent": "GAS_PRICE_GENERAL",
+            "amount_uusdc": 10000,
+            "receipt_hash": "0x70a50387b98fbf906fd4893d0b3993d7995a54b0051aa4eb5519ffde28b15f79",
+            "signal_hash": "0xac448867e100e7a9114b2474551e11902f92347138c8a2dd938d541745c82ac7",
+            "raw_result": {
+              "answer": "The current gas price on Arbitrum One (chain id 42161) is 0.02 gwei (20000000 wei) at block 534089040, a low transaction fee level. The base fee per gas is 0.0201 gwei (20100000 wei) and the suggested priority fee is 0 gwei (0 wei), so a standard EIP-1559 transaction can use max fee 0.0402 gwei (40200000 wei). Recent priority fees over the last 5 blocks: 25th percentile 0 gwei, median 0 gwei, 75th percentile 0 gwei.",
+              "as_of": "2026-12-17T07:40:21.000Z",
+              "baseFeePerGasWei": "20100000",
+              "blockNumber": "534089040",
+              "chain": "arbitrum",
+              "chainId": 42161,
+              "confidence": 0.99,
+              "gasPriceWei": "20000000",
+              "gas_price_gwei": 0.02,
+              "l1GasPriceWei": "0",
+              "maxPriorityFeePerGasWei": "0",
+              "priorityFeePercentilesWei": {
+                "p25": "0",
+                "p50": "0",
+                "p75": "0"
+              },
+              "signal": "The current gas price on Arbitrum One (chain id 42161) is 0.02 gwei (20000000 wei) at block 534089040, a low transaction fee level. The base fee per gas is 0.0201 gwei (20100000 wei) and the suggested priority fee is 0 gwei (0 wei), so a standard EIP-1559 transaction can use max fee 0.0402 gwei (40200000 wei). Recent priority fees over the last 5 blocks: 25th percentile 0 gwei, median 0 gwei, 75th percentile 0 gwei.",
+              "source": "Arbitrum One JSON-RPC eth_gasPrice + eth_feeHistory + latest block"
+            }
+          }
+        ],
+        "signal_hash": "0x6e7d00e1047cee10cf77c3203810574c5f5dca7541d3dacaf4c585dcff2dbdbb",
+        "payment": {
+          "rail": "escrow",
+          "billed_usd": 0.01,
+          "authorized_usd": 0.01,
+          "receipt": {
+            "receipt_hash": "0x70a50387b98fbf906fd4893d0b3993d7995a54b0051aa4eb5519ffde28b15f79",
+            "rail": "escrow",
+            "payer": "0x51b0228bd9b8bf78cedb11cb485ba9f80ccf4655",
+            "miner": "6194",
+            "intent": "GAS_PRICE_GENERAL",
+            "amount_uusdc": "10000",
+            "epoch_id": 208,
+            "settlement": "epoch",
+            "chain": "telegraph",
+            "timestamp": 1797493239
+          }
+        }
+      }
+    },
+    {
+      "intent": "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL",
+      "question": "Verify the exact on-chain total supply of USDC (0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913) on Base.",
+      "ts_utc": "2026-12-17T07:41:16.484Z",
+      "latency_ms": 36453,
+      "response": {
+        "answer": {
+          "answer": "Reported on-chain total supply of USDC (contract 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913) on Base: 4,130,408,627.80827 USDC.\n\nRaw value: 4130408627808270 base units at 6 decimals. Dividing 4130408627808270 by 10^6 gives 4,130,408,627.80827, which matches the reported whole-token figure.\n\nProvenance: the provider (txlens) reported reading this with a totalSupply eth_call against a Base RPC at the \"latest\" block, status \"ok\", confidence 0.95. The reading was observed at 2026-12-17T07:40:48Z. I re-inspected the stored provider response and confirmed it contains both the raw and the whole-token values. The summary view of the response had been truncated, but the full text was intact.\n\nWhat this does and does not establish: this is a single-provider report of an on-chain read. It was not independently re-verified. No second source (direct RPC call, block explorer, or another provider) was queried, and the response carries no block number or hash. The figure is therefore a point-in-time value for the \"latest\" block at about 07:40:48 UTC on 2026-12-17. The request did not specify a block, so \"latest\" is a reasonable interpretation. Because supply changes with minting and burning, it may differ at other blocks. Treat the figure as the provider's reported value, not an independently confirmed one."
+        },
+        "intent": "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL",
+        "miner": "TxLens (id 6121)",
+        "cost_usd": 0.01,
+        "payments": [
+          {
+            "miner": "txlens",
+            "intent": "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL",
+            "amount_uusdc": 10000,
+            "receipt_hash": "0x80b24adf25844da6e657b366221ef20f72830cc8785498a5e7bc69c838887415",
+            "signal_hash": "0x613bd909c49c4e1e5c9e57e3ad8443bc3a64a8b898573d0e94d526e2757b3029",
+            "raw_result": {
+              "answer": "The total supply of USDC (0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913) on Base is 4,130,408,627.80827 USDC at the latest block (raw 4130408627808270 with 6 decimals), read on-chain with totalSupply().",
+              "block": "latest",
+              "canonical": "token-total-supply:base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913:latest",
+              "chain": "base",
+              "confidence": 0.95,
+              "decimals": 6,
+              "found": true,
+              "reason": "Read on-chain from Base.",
+              "source": "Base RPC eth_call totalSupply()",
+              "status": "ok",
+              "summary": "The total supply of USDC (0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913) on Base is 4,130,408,627.80827 USDC at the latest block (raw 4130408627808270 with 6 decimals), read on-chain with totalSupply().",
+              "symbol": "USDC",
+              "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+              "total_supply": "4130408627.80827",
+              "total_supply_raw": "4130408627808270",
+              "verdict": "found"
+            }
+          }
+        ],
+        "signal_hash": "0x8e1eab8b6029ef2b08c77e8354a1aa2dd1c3dde7ae63d84d37b7453243ea1a7f",
+        "payment": {
+          "rail": "escrow",
+          "billed_usd": 0.01,
+          "authorized_usd": 0.01,
+          "receipt": {
+            "receipt_hash": "0x80b24adf25844da6e657b366221ef20f72830cc8785498a5e7bc69c838887415",
+            "rail": "escrow",
+            "payer": "0x51b0228bd9b8bf78cedb11cb485ba9f80ccf4655",
+            "miner": "6121",
+            "intent": "TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL",
+            "amount_uusdc": "10000",
+            "epoch_id": 208,
+            "settlement": "epoch",
+            "chain": "telegraph",
+            "timestamp": 1797493276
+          }
+        }
+      }
+    },
+    {
+      "intent": "VALIDATOR_PERFORMANCE_VERIFY_GENERAL",
+      "question": "Check the live Ethereum beacon chain status and balance of validator index 1.",
+      "ts_utc": "2026-12-17T07:41:47.664Z",
+      "latency_ms": 31180,
+      "response": {
+        "answer": {
+          "answer": "Validator index 1 on the Ethereum beacon chain was active and not slashed as of 2026-12-17T07:41:24Z, based on one live query.\n\n- Status: active_ongoing. The record shows slashed = false, activation epoch 0 (genesis), and no exit epoch (never exited).\n- Balance: 32,184,280,496 gwei (about 32.184280496 ETH).\n- Effective balance: 32,000,000,000 gwei (32 ETH).\n- Difference between balance and effective balance: 184,280,496 gwei (about 0.184280496 ETH). This is my own calculation from the two figures. It indicates rewards accrued above the 32 ETH effective balance.\n- Withdrawal credentials: type 0x02 (compounding), with execution-layer address 0x15f4b914a0ccd14333d850ff311d6dafbfbaa32b. This address comes from the provider's summary text, not a separate structured field.\n\nEvidence basis: the provider returned one record out of one total (records_shown=1, records_total=1). It contained status_value = active_ongoing, slashed = false, balance_gwei = 32184280496, effective_balance = 32000000000, found = true, and verdict = found. The source was ethereum-beacon-api.publicnode.com, with a stated confidence of 0.98. Some long text fields (the answer and summary) were shortened in the excerpt, but the structured fields behind every figure above were fully visible. This is a single-provider result and was not independently cross-checked.",
+          "effective_balance": 32000000000
+        },
+        "intent": "VALIDATOR_PERFORMANCE_VERIFY_GENERAL",
+        "miner": "Ethereum beacon-chain validator state (id 6330)",
+        "cost_usd": 0.01,
+        "payments": [
+          {
+            "miner": "0-zk-beacon-validator",
+            "intent": "VALIDATOR_PERFORMANCE_VERIFY_GENERAL",
+            "amount_uusdc": 10000,
+            "receipt_hash": "0x57712ba7223c72bcc7a8e94af7f634f80f8555bda419ff9d3db5f4db91a2b42d",
+            "signal_hash": "0x60e4fba3a0ed0d7b621a85249f50bbf68a7e4bd2d3744e36ff08b6d2178312ea",
+            "raw_result": {
+              "activation_epoch": 0,
+              "active": true,
+              "answer": "Validator 1: status active_ongoing, slashed no, exit epoch none (never exited), effective balance 32000000000 gwei (32 ETH), balance 32184280496 gwei (32.1843 ETH).",
+              "as_of": "2026-12-17T07:41:24.959Z",
+              "balance_gwei": 32184280496,
+              "confidence": 0.98,
+              "effective_balance": 32000000000,
+              "exit_epoch": null,
+              "found": true,
+              "reason": "Validator 1: status active_ongoing, slashed no, exit epoch none (never exited), effective balance 32000000000 gwei (32 ETH), balance 32184280496 gwei (32.1843 ETH).",
+              "slashed": false,
+              "source": "ethereum-beacon-api.publicnode.com",
+              "status": "ok",
+              "status_value": "active_ongoing",
+              "summary": "Validator 1: status active_ongoing, slashed no, exit epoch none (never exited), effective balance 32000000000 gwei (32 ETH), balance 32184280496 gwei (32.1843 ETH). Validator 1: status active_ongoing, slashed no, effective balance 32 ETH (32000000000 gwei), balance 32.1843 ETH (32184280496 gwei), activation epoch 0, exit epoch none (never exited), withdrawal credentials type 0x02 (compounding, execution-layer address 0x15f4b914a0ccd14333d850ff311d6dafbfbaa32b).",
+              "validator_index": 1,
+              "verdict": "found",
+              "withdrawable_epoch": null,
+              "withdrawal_credentials_type": "0x02"
+            }
+          }
+        ],
+        "signal_hash": "0x3564186247371e962db33aa22caa0280e929e0a2505826cbc0098e4736cd97d5",
+        "payment": {
+          "rail": "escrow",
+          "billed_usd": 0.01,
+          "authorized_usd": 0.01,
+          "receipt": {
+            "receipt_hash": "0x57712ba7223c72bcc7a8e94af7f634f80f8555bda419ff9d3db5f4db91a2b42d",
+            "rail": "escrow",
+            "payer": "0x51b0228bd9b8bf78cedb11cb485ba9f80ccf4655",
+            "miner": "6330",
+            "intent": "VALIDATOR_PERFORMANCE_VERIFY_GENERAL",
+            "amount_uusdc": "10000",
+            "epoch_id": 208,
+            "settlement": "epoch",
+            "chain": "telegraph",
+            "timestamp": 1797493307
+          }
+        }
+      }
+    },
+    {
+      "intent": "WALLET_BALANCE_CHECK_GENERAL",
+      "question": "Check the current native ETH balance of 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 on Ethereum mainnet.",
+      "ts_utc": "2026-12-17T07:42:11.688Z",
+      "latency_ms": 24024,
+      "response": {
+        "answer": {
+          "address": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
+          "answer": "The address 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 held 5.962761140181696542 ETH on Ethereum mainnet. That is 5,962,761,140,181,696,542 wei of native ETH. The reading was taken at block 26,648,632 at 2026-12-17T07:42:03Z. The provider's status was \"confirmed\".",
+          "as_of": "2026-12-17T07:42:03.885Z",
+          "balance": 5.962761140181697,
+          "chain": "ethereum",
+          "token_symbol": "ETH"
+        },
+        "intent": "WALLET_BALANCE_CHECK_GENERAL",
+        "miner": "Praman Desk Sovereign Compliance & Spend Guard Miner (id 6314)",
+        "cost_usd": 0.01,
+        "payments": [
+          {
+            "miner": "praman-compliance-miner",
+            "intent": "WALLET_BALANCE_CHECK_GENERAL",
+            "amount_uusdc": 10000,
+            "receipt_hash": "0xe64041093634752a376a35660f244f9f726d20ed03f11d5cd3d2b2155df8a10f",
+            "signal_hash": "0xc0804c9a68dc6a1a4b2e11a01d7fad96074158b298311d479313e4a5a439f903",
+            "raw_result": {
+              "address": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
+              "answer": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 holds 5.962761140181696542 ETH (5962761140181696542 wei, native balance) on Ethereum mainnet at the latest block (26,648,632).",
+              "as_of": "2026-12-17T07:42:03.885Z",
+              "balance": 5.962761140181697,
+              "balance_eth": 5.962761140181697,
+              "balance_formatted": "5.962761140181696542",
+              "balance_raw": "5962761140181696542",
+              "block_number": 26648632,
+              "chain": "ethereum",
+              "chain_name": "Ethereum mainnet",
+              "checked_at": "2026-12-17T07:42:03.885Z",
+              "confidence": 1,
+              "decimals": 18,
+              "explanation": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 holds 5.962761140181696542 ETH (5962761140181696542 wei, native balance) on Ethereum mainnet at the latest block (26,648,632).",
+              "funded": true,
+              "native_balance": "5.962761140181696542",
+              "native_balance_wei": "5962761140181696542",
+              "ok": true,
+              "reason": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 holds 5.962761140181696542 ETH (5962761140181696542 wei, native balance) on Ethereum mainnet at the latest block (26,648,632).",
+              "results": [
+                "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 holds 5.962761140181696542 ETH (5962761140181696542 wei, native balance) on Ethereum mainnet at the latest block (26,648,632)."
+              ],
+              "status": "confirmed",
+              "summary": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 holds 5.962761140181696542 ETH (5962761140181696542 wei, native balance) on Ethereum mainnet at the latest block (26,648,632).",
+              "symbol": "ETH",
+              "token_symbol": "ETH",
+              "verdict": "Funded",
+              "wallet_address": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
+            }
+          }
+        ],
+        "signal_hash": "0x91f82b595ef45cebcc6c9d6fdafe6a3a95ccc875382dfd74e728ebcf005570a5",
+        "payment": {
+          "rail": "escrow",
+          "billed_usd": 0.01,
+          "authorized_usd": 0.01,
+          "receipt": {
+            "receipt_hash": "0xe64041093634752a376a35660f244f9f726d20ed03f11d5cd3d2b2155df8a10f",
+            "rail": "escrow",
+            "payer": "0x51b0228bd9b8bf78cedb11cb485ba9f80ccf4655",
+            "miner": "6314",
+            "intent": "WALLET_BALANCE_CHECK_GENERAL",
+            "amount_uusdc": "10000",
+            "epoch_id": 208,
+            "settlement": "epoch",
+            "chain": "telegraph",
+            "timestamp": 1797493331
+          }
+        }
+      }
+    },
+    {
+      "intent": "TVL_LOOKUP_GENERAL",
+      "question": "What is the current total value locked (TVL) in USD for Aave?",
+      "ts_utc": "2026-12-17T07:42:58.984Z",
+      "latency_ms": 47296,
+      "response": {
+        "answer": {
+          "answer": "I couldn't get the combined TVL for all of Aave. The only figure I have is for Aave V3: about $11.90 billion (11,896,899,097 USD), read from DefiLlama live at 2026-12-17 07:42 UTC.\n\nMy lookup for \"Aave\" resolved to the V3 listing (DefiLlama slug aave-v3). It did not return the parent total across all Aave versions (V2, V3 and others). The 10,000 μUSDC spend limit paid for only one lookup, so I couldn't run another. I haven't estimated or added figures for the other versions.\n\nTotal Aave TVL is therefore at least $11.90 billion and probably higher, but I can't give an exact number. Treat $11.90 billion as Aave V3 TVL only.\n\nAave V3 breakdown from the same result:\n- Ethereum: about $9.59 billion\n- Base: about $340.0 million\n- Arbitrum: about $316.0 million\n- 18 other chains make up the rest.\n- TVL change: -3.10% over 1 day and -12.79% over 7 days. These come from a DefiLlama protocol list read at 2026-12-16 20:22 UTC, so they are about 11 hours older than the headline figure.\n\nSource: DefiLlama (api.llama.fi/tvl/aave-v3), delivered through a provider receipt (rcpt_K7THD3K30157XO2IKGPT2QXROK).\n\nVerification qualification: The following point(s) could not be confirmed as supported by the available evidence — Response does not give the current total Aave TVL in USD; it gives only Aave V3 (~$11.90B) and states the all-versions total is unknown."
+        },
+        "intent": "TVL_LOOKUP_GENERAL",
+        "miner": "VeriReceipt Deterministic Oracle (id 6220)",
+        "cost_usd": 0.01,
+        "payments": [
+          {
+            "miner": "verireceipt",
+            "intent": "TVL_LOOKUP_GENERAL",
+            "amount_uusdc": 10000,
+            "receipt_hash": "0x386f0b33acbec0c974f678f68a3297dbdb3382d58204fdcbf28e69aa7a06aba3",
+            "signal_hash": "0xc5d452a192d8424fd137934e19cd113455e85a1fd51f4a2a39d6eed1ce198f27",
+            "raw_result": {
+              "answer": "Aave V3 has $11,896,899,097 USD of total value locked (TVL) according to DefiLlama (slug aave-v3), read live at 2026-12-17 07:42:20 UTC. The DeFiLlama protocol list, read at 2026-12-16T20:22:38.391Z, classifies it as \"Lending\" and records -3.10% over 1 day and -12.79% over 7 days. Of that, $9,588,738,445 USD on Ethereum, $340,049,960 USD on Base and $315,985,089 USD on Arbitrum, with 18 other chains, from the DeFiLlama protocol list read at 2026-12-16T20:22:38.391Z.",
+              "as_of": "2026-12-17T07:42:20.944Z",
+              "category": "Lending",
+              "chain_tvl_usd": 9588738444.654425,
+              "checked_at": "2026-12-17T07:42:20.944Z",
+              "confidence": 0.9,
+              "lists_as_of": "2026-12-16T20:22:38.391Z",
+              "protocol_or_chain": "aave-v3",
+              "receipt": {
+                "audit_url": "https://verireceipt.onrender.com/receipts/rcpt_K7THD3K30157XO2IKGPT2QXROK",
+                "fetched_at": "2026-12-17T07:42:20.944Z",
+                "intent": "TVL_LOOKUP_GENERAL",
+                "quorum_votes": "1/1 primary source",
+                "raw_response_sha256": "3d13543e2a646e0e140348c72a756d1dabfd06e5fa0be4077e203c91ea9e5498",
+                "receipt_id": "rcpt_K7THD3K30157XO2IKGPT2QXROK",
+                "upstream_url": "https://api.llama.fi/tvl/aave-v3"
+              },
+              "source": "DeFiLlama API (https://api.llama.fi/tvl/aave-v3) for the total; category, 1d and 7d change from the DeFiLlama protocol list (https://api.llama.fi/protocols) read at 2026-12-16T20:22:38.391Z; per-chain split from the DeFiLlama protocol list read at 2026-12-16T20:22:38.391Z",
+              "status": "verified",
+              "summary": "Aave V3 has $11,896,899,097 USD of total value locked (TVL) according to DefiLlama (slug aave-v3), read live at 2026-12-17 07:42:20 UTC.",
+              "tvl_change_1d_pct": -3.1041534837491156,
+              "tvl_change_7d_pct": -12.792818864937871,
+              "tvl_usd": 11896899097.125566,
+              "verdict": "verified"
+            }
+          }
+        ],
+        "signal_hash": "0x67febdfe48791ab6ab4d1eb697fe616a99e23b60fd0a2e06ae30e4424504db84",
+        "payment": {
+          "rail": "escrow",
+          "billed_usd": 0.01,
+          "authorized_usd": 0.01,
+          "receipt": {
+            "receipt_hash": "0x386f0b33acbec0c974f678f68a3297dbdb3382d58204fdcbf28e69aa7a06aba3",
+            "rail": "escrow",
+            "payer": "0x51b0228bd9b8bf78cedb11cb485ba9f80ccf4655",
+            "miner": "6220",
+            "intent": "TVL_LOOKUP_GENERAL",
+            "amount_uusdc": "10000",
+            "epoch_id": 208,
+            "settlement": "epoch",
+            "chain": "telegraph",
+            "timestamp": 1797493378
+          }
+        }
+      }
+    },
+    {
+      "intent": "REGULATORY_FILING_MONITOR_GENERAL",
+      "question": "List the most recent SEC Form 10-K and 10-Q filings for Apple Inc. (CIK 0000320193) with accession numbers and filing dates.",
+      "ts_utc": "2026-12-17T07:44:29.303Z",
+      "latency_ms": 90318,
+      "response": {
+        "answer": {
+          "answer": "I can give you Apple's most recent 10-K filings with accession numbers and dates. I could not retrieve its 10-Q filings, and I won't guess identifiers for them.\n\n**Form 10-K (Apple Inc., CIK 0000320193), newest first**\n1. Accession 0000320193-26-000026. Filed 2026-11-03, accepted by EDGAR at 13:05:15 UTC. Fiscal year ended 2026-09-26. Document: https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/aapl-20260926.htm\n2. Accession 0000320193-25-000079. Filed 2025-10-31, accepted by EDGAR at 10:01:26 UTC. Fiscal year ended 2025-09-27. Document: https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/aapl-20250927.htm\n\nThe FY2026 10-K is the most recent 10-K. The provider found exactly these two 10-Ks in the window since 2025-06-17, using EDGAR submissions data for CIK 320193.\n\n**Form 10-Q: not retrieved**\nThe one successful lookup returned only 10-K records. A second lookup aimed at 10-Qs stopped at an endpoint-mapping step and could not run within the spend limit. I therefore have no evidence-backed 10-Q accession numbers or filing dates.\n\nThe most recent 10-Qs should be listed at Apple's EDGAR filing index: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000320193&type=10-Q. Apple's 10-Qs are normally filed shortly after each fiscal quarter ends, but I have not verified any specific filing or date.\n\nThe request is therefore only partly fulfilled: the 10-K part is complete and the 10-Q part is missing."
+        },
+        "intent": "REGULATORY_FILING_MONITOR_GENERAL",
+        "miner": "LiveCert — Sourced Answers for Agents (id 6347)",
+        "cost_usd": 0.01,
+        "payments": [
+          {
+            "miner": "livecert",
+            "intent": "REGULATORY_FILING_MONITOR_GENERAL",
+            "amount_uusdc": 10000,
+            "receipt_hash": "0x74332549770c13009b79b47ddfa9367fe3c8b8b88dd97fa61ee0b11fcf1558a1",
+            "signal_hash": "0x73f3dc9599a49b8c12268fbc11ac8305e10965feec41e42d9e0db5bc9ce81033",
+            "raw_result": {
+              "answer": "Apple Inc. has filed 2 10-Ks since 2025-06-17; the latest was filed on 2026-11-03 and accepted by EDGAR at 13:05 UTC, for the period ended 2026-09-26, accession 0000320193-26-000026.",
+              "checked_at": "2026-12-17T07:43:38.589Z",
+              "cik": 320193,
+              "company": "Apple Inc.",
+              "confidence": 0.95,
+              "counted_since": "2025-06-17",
+              "entity": "Apple Inc.",
+              "figures": {
+                "gross_margin_pct": 48.8,
+                "gross_profit": 233602000000,
+                "net_income": 132175000000,
+                "operating_income": 158063000000,
+                "period_end": "2026-09-26",
+                "period_start": "2025-09-28",
+                "revenue": 478834000000
+              },
+              "filing": {
+                "accepted": "2026-11-03T13:05:15.000Z",
+                "accession": "0000320193-26-000026",
+                "filed": "2026-11-03",
+                "form": "10-K",
+                "items": [],
+                "period": "2026-09-26",
+                "url": "https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/aapl-20260926.htm"
+              },
+              "filing_count": 2,
+              "filings": [
+                "10-K filed 2026-11-03 for the period ended 2026-09-26",
+                "10-K filed 2025-10-31 for the period ended 2025-09-27"
+              ],
+              "form_asked": "10-K",
+              "licensing": {
+                "endpoint_status": "unclear",
+                "ledger": "/sources",
+                "notices": [
+                  "EU financial sanctions list: © European Union, reused under CC BY 4.0; names re-encoded into a search index.",
+                  "UK Sanctions List (FCDO): contains public sector information licensed under the Open Government Licence v3.0."
+                ]
+              },
+              "prior_year_figures": {
+                "gross_margin_pct": 46.9,
+                "gross_profit": 195201000000,
+                "net_income": 112010000000,
+                "operating_income": 133050000000,
+                "period_end": "2025-09-27",
+                "period_start": "2024-09-29",
+                "revenue": 416161000000
+              },
+              "reason": "Apple Inc. has filed 2 10-Ks since 2025-06-17; the latest was filed on 2026-11-03 and accepted by EDGAR at 13:05 UTC, for the period ended 2026-09-26, accession 0000320193-26-000026. For 2025-09-28 to 2026-09-26 it reports revenue of $478.83 billion, a gross margin of 48.8% against 46.9% a year earlier, operating income of $158.06 billion and net income of $132.18 billion, as tagged in the filing's XBRL. Filing: https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/aapl-20260926.htm",
+              "receipt": {
+                "answered_at": "2026-12-17T07:43:38.589Z",
+                "deployment": "miner-bya8ox0rk-wukong4.vercel.app",
+                "from_cache": false,
+                "id": "0ef17100-e1d7-4a76-a543-a5a87ad31333",
+                "upstream": [
+                  {
+                    "method": "GET",
+                    "ms": 71,
+                    "started_at": "2026-12-17T07:43:38.385Z",
+                    "status": 200,
+                    "url": "https://data.sec.gov/submissions/CIK0000320193.json"
+                  },
+                  {
+                    "method": "GET",
+                    "ms": 55,
+                    "started_at": "2026-12-17T07:43:38.461Z",
+                    "status": 200,
+                    "url": "https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/Revenues.json"
+                  },
+                  {
+                    "method": "GET",
+                    "ms": 42,
+                    "started_at": "2026-12-17T07:43:38.462Z",
+                    "status": 200,
+                    "url": "https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/RevenueFromContractWithCustomerExcludingAssessedTax.json"
+                  },
+                  {
+                    "method": "GET",
+                    "ms": 118,
+                    "started_at": "2026-12-17T07:43:38.462Z",
+                    "status": 200,
+                    "url": "https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/GrossProfit.json"
+                  },
+                  {
+                    "method": "GET",
+                    "ms": 125,
+                    "started_at": "2026-12-17T07:43:38.462Z",
+                    "status": 200,
+                    "url": "https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/OperatingIncomeLoss.json"
+                  },
+                  {
+                    "method": "GET",
+                    "ms": 52,
+                    "started_at": "2026-12-17T07:43:38.463Z",
+                    "status": 200,
+                    "url": "https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/NetIncomeLoss.json"
+                  }
+                ]
+              },
+              "recent_filings": [
+                {
+                  "accepted": "2026-11-03T13:05:15.000Z",
+                  "accession": "0000320193-26-000026",
+                  "filed": "2026-11-03",
+                  "form": "10-K",
+                  "items": [],
+                  "period": "2026-09-26",
+                  "url": "https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/aapl-20260926.htm"
+                },
+                {
+                  "accepted": "2025-10-31T10:01:26.000Z",
+                  "accession": "0000320193-25-000079",
+                  "filed": "2025-10-31",
+                  "form": "10-K",
+                  "items": [],
+                  "period": "2025-09-27",
+                  "url": "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/aapl-20250927.htm"
+                }
+              ],
+              "since": "2025-06-17",
+              "source_url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000320193",
+              "tickers": [
+                "AAPL"
+              ],
+              "urls": [
+                "https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/aapl-20260926.htm",
+                "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/aapl-20250927.htm"
+              ],
+              "verdict": "filed"
+            }
+          }
+        ],
+        "signal_hash": "0xae4ee1f1ffe5fe68b0f749a6e337944ac51616feaf49e93c8dc30dc9caf45819",
+        "payment": {
+          "rail": "escrow",
+          "billed_usd": 0.01,
+          "authorized_usd": 0.01,
+          "receipt": {
+            "receipt_hash": "0x74332549770c13009b79b47ddfa9367fe3c8b8b88dd97fa61ee0b11fcf1558a1",
+            "rail": "escrow",
+            "payer": "0x51b0228bd9b8bf78cedb11cb485ba9f80ccf4655",
+            "miner": "6347",
+            "intent": "REGULATORY_FILING_MONITOR_GENERAL",
+            "amount_uusdc": "10000",
+            "epoch_id": 209,
+            "settlement": "epoch",
+            "chain": "telegraph",
+            "timestamp": 1797493468
+          }
+        }
+      }
+    }
+  ]
+}

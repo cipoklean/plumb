@@ -23,7 +23,7 @@ export const GAS_CHAINS = {
   "base-sepolia": ["https://base-sepolia-rpc.publicnode.com"],
 };
 
-const CHAIN_META = {
+export const CHAIN_META = {
   ethereum: { id: 1, native: "ETH", l2: false, label: "Ethereum" },
   base: { id: 8453, native: "ETH", l2: true, label: "Base" },
   polygon: { id: 137, native: "POL", l2: false, label: "Polygon" },
@@ -69,6 +69,8 @@ const CHAIN_ALIASES = {
   "56": "bsc",
   avax: "avalanche",
   "avalanche c-chain": "avalanche",
+  "avalanche c": "avalanche",
+  "avalanche c chain": "avalanche",
   "43114": "avalanche",
   "linea mainnet": "linea",
   "59144": "linea",
@@ -93,18 +95,55 @@ const CHAIN_ALIASES = {
 };
 
 const WEI_PER_GWEI = 1e9;
-const spotCache = new Map();
 const SPOT_TTL_MS = 60_000;
+const spotCache = new Map();
+
+// Real-world chain strings carry decoration like "Arbitrum One Layer 2" or
+// "Binance Smart Chain Mainnet". Normalize punctuation, then peel trailing
+// descriptor words one at a time until a known chain or alias remains.
+const CHAIN_SUFFIX_RE = /(?:^|\s+)(?:layer\s*\d+|l\d+|network|chain|mainnet)$/;
+
+function chainLookupKey(raw) {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^eip155:/, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 export function normalizeGasChain(raw) {
-  const cleaned = String(raw || "").trim().toLowerCase().replace(/^eip155:/, "");
-  const key = CHAIN_ALIASES[cleaned] || cleaned;
-  if (!GAS_CHAINS[key]) {
-    const err = new Error(`unsupported chain '${raw}'. supported: ${Object.keys(GAS_CHAINS).join(", ")}`);
-    err.http = 400;
-    throw err;
+  let key = chainLookupKey(raw);
+  for (;;) {
+    const hyphen = key.replace(/ /g, "-");
+    const resolved = GAS_CHAINS[key] ? key : GAS_CHAINS[hyphen] ? hyphen : CHAIN_ALIASES[key];
+    if (resolved && GAS_CHAINS[resolved]) return resolved;
+    const next = key.replace(CHAIN_SUFFIX_RE, "").trim();
+    if (!next || next === key) break;
+    key = next;
   }
-  return key;
+  const err = new Error(`unsupported chain '${raw}'. supported: ${Object.keys(GAS_CHAINS).join(", ")}`);
+  err.http = 400;
+  throw err;
+}
+
+/**
+ * Honest quorum confidence from the wei samples the RPC peers returned.
+ * Agreement means every sample sits within max(25% of the median, 0.05 gwei)
+ * of each other; a lone peer or a wide spread never claims full confidence.
+ */
+export function computeQuorumConfidence(weiSamples) {
+  const sorted = (weiSamples || []).map((v) => BigInt(v)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (sorted.length <= 1) return { confidence: 0.8, quorum_agreed: false, spread_ratio: 0 };
+  const min = sorted[0];
+  const max = sorted[sorted.length - 1];
+  const median = sorted[Math.floor(sorted.length / 2)];
+  const diff = max - min;
+  const tol = median / 4n > 50_000_000n ? median / 4n : 50_000_000n;
+  const spreadRatio = median > 0n ? round6(Number(diff) / Number(median)) : 0;
+  if (diff <= tol) return { confidence: 1.0, quorum_agreed: true, spread_ratio: spreadRatio };
+  return { confidence: 0.85, quorum_agreed: false, spread_ratio: spreadRatio };
 }
 
 async function nativeSpotUsd(symbol) {
@@ -143,6 +182,7 @@ export async function gasPrice(chainRaw) {
 
   const weiSamples = quorumHits.map((h) => BigInt(h.result)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const medianWei = weiSamples[Math.floor(weiSamples.length / 2)];
+  const quorum = computeQuorumConfidence(weiSamples);
   const gasGwei = round6(Number(medianWei) / WEI_PER_GWEI);
   const transferNative = round9((gasGwei * 21000) / 1e9);
   const transferFeeUsd = spotUsd != null ? round6((gasGwei * 21000 * spotUsd) / 1e9) : null;
@@ -176,7 +216,13 @@ export async function gasPrice(chainRaw) {
     baseFeeGwei != null && (baseFeeGwei > 0 || chain !== "bsc")
       ? `Base fee ${baseFeeGwei} gwei, priority ${priorityFeeGwei ?? 0} gwei.`
       : `Legacy gas pricing (no EIP-1559 burn base fee).`;
-  const reason = `${feeNote} Verified across ${quorumHits.length} RPC node(s)${meta.l2 ? "; excludes L1 data fee" : ""}. Live transaction fee level, not token price.`;
+  const peerNote =
+    weiSamples.length <= 1
+      ? "single-RPC fallback (only one endpoint answered)"
+      : quorum.quorum_agreed
+        ? `RPC quorum agreed across ${quorumHits.length} node(s)`
+        : `RPC samples spread ${quorum.spread_ratio} across ${quorumHits.length} node(s), above tolerance`;
+  const reason = `${feeNote} ${peerNote}${meta.l2 ? "; excludes L1 data fee" : ""}. Live transaction fee level, not token price.`;
 
   return {
     answer,
@@ -196,7 +242,9 @@ export async function gasPrice(chainRaw) {
     source: quorumHits.map((h) => h.endpoint).join(", "),
     evidence_sha256: evidenceHash({ chain, blockNumber, blockHash, quorum: quorumHits }),
     verdict: "gas_price",
-    confidence: 1.0,
+    confidence: quorum.confidence,
+    quorum_agreed: quorum.quorum_agreed,
+    spread_ratio: quorum.spread_ratio,
     reason,
   };
 }

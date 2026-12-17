@@ -63,6 +63,24 @@ export const TOKENS = {
     CBBTC: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf",
     POL: "0x455e53CBB86018Ac2B8092FdCd39d8444aFFC3F6",
     MATIC: "0x7D1AfA7B718fb893dB30A3aBc0Cfc608AaCfeBB0",
+    EETH: "0x35fA164735182de50811E8e2E824cFb9B6118ac2",
+    WEETH: "0xCd5fE23C85820F7B72D0926FC9b05b43E359b7ee",
+    CBETH: "0xBe9895146f7AF43049ca1c1AE358B0541Ea49704",
+    RETH: "0xae78736Cd615f374D3085123A210448E74Fc6393",
+    SUSDE: "0x9D39A5DE30e57443BfF2A8307A4256c8797A3497",
+    WLD: "0x163f8C2467924be0ae7B5347228CABF260318753",
+    SUSHI: "0x6B3595068778DD592e39A122f4f5a5cF09C90fE2",
+    ENA: "0x57e114B691Db790C35207b2e685D4A43181e6061",
+    PENDLE: "0x808507121B80c02388fAd14726482e061B8da827",
+    ONDO: "0xfAbA6f8e4a5E8Ab82F62fe7C39859FA577269BE3",
+    EIGEN: "0xec53bF9167f50cDEB3Ae105f56099aaaB9061F83",
+    USDS: "0xdC035D45d973E3EC169d2276DDab16f1e407384F",
+    SKY: "0x56072C95FAA701256059aa122697B133aDEd9279",
+    GHO: "0x40D16FC0246aD3160Ccc09B8D0D3A2cD28aE6C2f",
+    FRAX: "0x853d955aCEf822Db058eb8505911ED77F175b99e",
+    LUSD: "0x5f98805A4E8be255a32880FDeC7F6728C6568bA0",
+    CRVUSD: "0xf939E0A03FB07F59A73314E73794Be0E57ac1b4E",
+    TBTC: "0x18084fbA666a33d37592fA2633fD49a74DD93a88",
   },
   base: {
     USDC: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
@@ -71,6 +89,10 @@ export const TOKENS = {
     CBBTC: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf",
     AERO: "0x940181a94A35A4569E4529A3CDfB74e38FD98631",
     BRETT: "0x532f27101965dd16442E59d40670FaF5eBB142E4",
+    WEETH: "0x04C0599Ae5A44757c0af6F9eC3b93da8976c150A",
+    CBETH: "0x2Ae3F1Ec7F1F5012CFEab0185bfc7aa3cf0DEc22",
+    VIRTUAL: "0x0b3e328455c4059EEb9e3f84b5543F74E24e7E1b",
+    DEGEN: "0x4ed4E862860beD51a9570b96d89aF5E1B0Efefed",
   },
   polygon: {
     USDT: "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
@@ -89,6 +111,9 @@ export const TOKENS = {
     UNI: "0xFa7F8980b0f1E64A2062791cc3b0871572f1F7f0",
     ARB: "0x912CE59144191C1204E64559FE8253a0e49E6548",
     DAI: "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1",
+    GMX: "0xfc5A1A6EB076a2C7aD06eD22C90d7E710E35ad0a",
+    PENDLE: "0x0c880f6761F1af8d9Aa9C466984b80DAb9a8c9e8",
+    WEETH: "0x35751007a407ca6FEFfE80b3cB397736D2cf4dbe",
   },
   optimism: {
     USDT: "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58",
@@ -98,6 +123,8 @@ export const TOKENS = {
     LINK: "0x350a791Bfc2C21F9Ed5d10980Dad2e2638ffa7f6",
     OP: "0x4200000000000000000000000000000000000042",
     DAI: "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1",
+    WLD: "0xdC6fF44d5d932Cbd77B52E5612Ba0529DC6226F1",
+    VELO: "0x9560e827aF36c94D2Ac33a39bCE1Fe78631088Db",
   },
   bsc: {
     USDT: "0x55d398326f99059fF775485246999027B3197955",
@@ -148,6 +175,47 @@ const NAME_TO_SYMBOL = {
   pancakeswap: "CAKE",
   "wrapped bnb": "WBNB",
   "wrapped avax": "WAVAX",
+  "ether.fi eth": "EETH",
+  "etherfi eth": "EETH",
+  "ether.fi staked eth": "EETH",
+  eeth: "EETH",
+  "wrapped eeth": "WEETH",
+  "wrapped ether.fi eth": "WEETH",
+  weeth: "WEETH",
+  "coinbase wrapped staked eth": "CBETH",
+  "coinbase staked eth": "CBETH",
+  cbeth: "CBETH",
+  "rocket pool eth": "RETH",
+  reth: "RETH",
+  "staked usde": "SUSDE",
+  "ethena staked usde": "SUSDE",
+  susde: "SUSDE",
+  worldcoin: "WLD",
+  wld: "WLD",
+  sushiswap: "SUSHI",
+  sushi: "SUSHI",
+  ethena: "ENA",
+  ena: "ENA",
+  pendle: "PENDLE",
+  ondo: "ONDO",
+  "ondo finance": "ONDO",
+  eigenlayer: "EIGEN",
+  eigen: "EIGEN",
+  usds: "USDS",
+  "sky dollar": "USDS",
+  sky: "SKY",
+  gho: "GHO",
+  "aave gho": "GHO",
+  frax: "FRAX",
+  "liquity usd": "LUSD",
+  lusd: "LUSD",
+  crvusd: "CRVUSD",
+  "curve usd": "CRVUSD",
+  tbtc: "TBTC",
+  gmx: "GMX",
+  velo: "VELO",
+  virtual: "VIRTUAL",
+  degen: "DEGEN",
 };
 
 const CHAIN_ALIASES = {
@@ -177,20 +245,40 @@ const CHAIN_ALIASES = {
   "56": "bsc",
   avax: "avalanche",
   "avalanche c-chain": "avalanche",
+  "avalanche c": "avalanche",
+  "avalanche c chain": "avalanche",
   "43114": "avalanche",
 };
 
 const CHAIN_PATTERN = /\b(ethereum\s+mainnet|ethereum|eth|mainnet|base\s+mainnet|base|polygon\s+pos|polygon\s+mainnet|polygon|matic|arbitrum\s+one|arbitrum|arb|op\s+mainnet|optimism\s+mainnet|optimism|op|bnb\s+smart\s+chain|binance\s+smart\s+chain|bnb\s+chain|bsc|bnb|avalanche\s+c-chain|avalanche|avax)\b/i;
 
+// Same decoration tolerance as gas.mjs: "Arbitrum One Layer 2", "Base L2",
+// "Optimism Layer 2" all resolve; non-EVM names still fail closed.
+const CHAIN_SUFFIX_RE = /(?:^|\s+)(?:layer\s*\d+|l\d+|network|chain|mainnet)$/;
+
+function chainLookupKey(raw) {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^eip155:/, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function normalizeChain(raw) {
-  const cleaned = String(raw || "").trim().toLowerCase().replace(/^eip155:/, "");
-  const k = CHAIN_ALIASES[cleaned] || cleaned;
-  if (!RPCS[k]) {
-    const err = new Error(`unsupported chain '${raw}'. supported: ${Object.keys(RPCS).join(", ")}`);
-    err.http = 400;
-    throw err;
+  let key = chainLookupKey(raw);
+  for (;;) {
+    const hyphen = key.replace(/ /g, "-");
+    const resolved = RPCS[key] ? key : RPCS[hyphen] ? hyphen : CHAIN_ALIASES[key];
+    if (resolved && RPCS[resolved]) return resolved;
+    const next = key.replace(CHAIN_SUFFIX_RE, "").trim();
+    if (!next || next === key) break;
+    key = next;
   }
-  return k;
+  const err = new Error(`unsupported chain '${raw}'. supported: ${Object.keys(RPCS).join(", ")}`);
+  err.http = 400;
+  throw err;
 }
 
 const UNSUPPORTED_CHAINS = new Set([
@@ -288,7 +376,7 @@ export function resolveTokenStatic(tokenInput, chain) {
   return null;
 }
 
-async function resolveTokenDynamic(tokenInput, chain) {
+export async function resolveTokenDynamic(tokenInput, chain) {
   const query = String(tokenInput || "").trim();
   if (!query) return null;
 
@@ -375,7 +463,6 @@ async function resolveToken(tokenRaw, chainRaw) {
     if (!found.length) {
       throw Object.assign(new Error(`no ERC-20 contract at ${tokenInput} on any supported chain (${Object.keys(RPCS).join(", ")})`), { http: 400 });
     }
-    if (found.some((f) => f.chain === "ethereum")) return { address: tokenInput, symbol: null, chain: "ethereum" };
     if (found.length === 1) return { address: tokenInput, symbol: null, chain: found[0].chain, chainInferred: true };
     // The same address can be a different token on each chain. Picking one would be a guess.
     throw Object.assign(new Error(`${tokenInput} is a token contract on several chains (${list}) and the request names none; name the chain`), { http: 400 });
@@ -392,8 +479,78 @@ async function resolveToken(tokenRaw, chainRaw) {
   return { ...hit, chain };
 }
 
-async function erc20Call(endpoints, address, selector) {
-  return rpcCall(endpoints, "eth_call", [{ to: address, data: selector }, "latest"]);
+/**
+ * Strict decimals() decode: only a canonical 32-byte word holding 0..36 is
+ * accepted. Anything else (short return, malformed hex, huge value) is null —
+ * callers must never silently assume 18.
+ */
+export function parseDecimalsHex(hex) {
+  if (typeof hex !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hex)) return null;
+  const n = Number(BigInt(hex));
+  return n <= 36 ? n : null;
+}
+
+export async function tokenSupply(tokenRaw, chainRaw) {
+  const { address, symbol: resolvedSym, chain, chainInferred } = await resolveToken(tokenRaw, chainRaw);
+  const endpoints = RPCS[chain];
+
+  // Pin every read to one block height so supply, decimals and symbol agree.
+  const blkRes = await rpcCall(endpoints, "eth_blockNumber", [], { timeoutMs: 4000 });
+  const blockTag = blkRes.result;
+  const blockNumber = Number(BigInt(blockTag));
+  const ordered = [blkRes.endpoint, ...endpoints.filter((e) => e !== blkRes.endpoint)];
+
+  let blockPinned = true;
+  const pinned = async (data) => {
+    try {
+      return await rpcCall(ordered, "eth_call", [{ to: address, data }, blockTag], { timeoutMs: 8000 });
+    } catch {
+      // e.g. a pruned RPC that cannot serve the pinned block: fall back honestly.
+      blockPinned = false;
+      return rpcCall(ordered, "eth_call", [{ to: address, data }, "latest"], { timeoutMs: 8000 });
+    }
+  };
+
+  const supRes = await pinned("0x18160ddd"); // totalSupply()
+  if (!/^0x[0-9a-fA-F]{64}$/.test(supRes.result)) {
+    throw Object.assign(new Error(`no ERC-20 totalSupply() at ${address} on ${chain}; check the chain`), { http: 400 });
+  }
+  const raw = BigInt(supRes.result);
+
+  const [decRes, symRes] = await Promise.all([
+    pinned("0x313ce567").catch(() => null), // decimals()
+    resolvedSym ? Promise.resolve(null) : pinned("0x95d89b41").catch(() => null), // symbol()
+  ]);
+  const dec = parseDecimalsHex(decRes?.result);
+  if (dec === null) {
+    throw Object.assign(new Error(`cannot verify ERC-20 decimals() for ${address} on ${chain}`), { http: 502 });
+  }
+  const symbol = resolvedSym || decodeAbiString(symRes?.result) || null;
+  const { num: totalSupplyVal, str: supplyStr } = scaleTokenUnits(raw, dec, 6);
+  const asOf = new Date().toISOString();
+  const label = symbol ? `${symbol} (${address})` : `token ${address}`;
+  const blkNote = blockNumber != null ? ` at block ${blockNumber}` : "";
+
+  const answer = `Total supply of ${label} on ${chain}: ${supplyStr} ${symbol || "tokens"}${blkNote}.`;
+  const pinnedNote = blockPinned ? "block-pinned" : "latest-block fallback (pinned block unavailable)";
+  const reason = `Direct on-chain eth_call totalSupply() on ${chain} (${dec} decimals, BigInt scaling, ${pinnedNote}; ${chain} contract only${chainInferred ? `, inferred as the sole supported chain for ${address}` : ""}).`;
+
+  return {
+    answer,
+    token: address,
+    chain,
+    total_supply: totalSupplyVal,
+    token_symbol: symbol,
+    decimals: dec,
+    block_number: blockNumber,
+    block_pinned: blockPinned,
+    as_of: asOf,
+    source: supRes.endpoint,
+    evidence_sha256: evidenceHash({ chain, address, blockNumber, blockTag, totalSupplyHex: supRes.result, decimals: dec, blockPinned }),
+    verdict: "verified",
+    confidence: blockPinned ? 1.0 : 0.9,
+    reason,
+  };
 }
 
 export function decodeAbiString(hex) {
@@ -429,49 +586,6 @@ export function scaleTokenUnits(rawBigInt, decimals, maxFracDigits = 6) {
   const fracTrimmed = fracFull.slice(0, maxFracDigits).replace(/0+$/, "");
   const str = fracTrimmed ? `${whole}.${fracTrimmed}` : whole.toString();
   return { num: Number(str), str };
-}
-
-export async function tokenSupply(tokenRaw, chainRaw) {
-  const { address, symbol: resolvedSym, chain, chainInferred } = await resolveToken(tokenRaw, chainRaw);
-  const endpoints = RPCS[chain];
-
-  const [supRes, decRes, symRes, blkRes] = await Promise.all([
-    erc20Call(endpoints, address, "0x18160ddd"),                      // totalSupply()
-    erc20Call(endpoints, address, "0x313ce567").catch(() => null),    // decimals()
-    resolvedSym ? Promise.resolve(null) : erc20Call(endpoints, address, "0x95d89b41").catch(() => null), // symbol()
-    rpcCall(endpoints, "eth_blockNumber", [], { timeoutMs: 4000 }).catch(() => null),
-  ]);
-
-  if (!/^0x[0-9a-fA-F]{64}$/.test(supRes.result)) {
-    throw Object.assign(new Error(`no ERC-20 totalSupply() at ${address} on ${chain}; check the chain`), { http: 400 });
-  }
-  const raw = BigInt(supRes.result);
-  const dec = decRes?.result && decRes.result !== "0x" ? Number(BigInt(decRes.result)) : 18;
-  const symbol = resolvedSym || decodeAbiString(symRes?.result) || null;
-  const { num: totalSupplyVal, str: supplyStr } = scaleTokenUnits(raw, dec, 6);
-  const blockNumber = blkRes?.result ? Number(BigInt(blkRes.result)) : null;
-  const asOf = new Date().toISOString();
-  const label = symbol ? `${symbol} (${address})` : `token ${address}`;
-  const blkNote = blockNumber != null ? ` at block ${blockNumber}` : "";
-
-  const answer = `Total supply of ${label} on ${chain}: ${supplyStr} ${symbol || "tokens"}${blkNote}.`;
-  const reason = `Direct on-chain eth_call totalSupply() on ${chain} (${dec} decimals, BigInt scaling; ${chain} contract only${chainInferred ? `, inferred as the sole supported chain for ${address}` : ""}).`;
-
-  return {
-    answer,
-    token: address,
-    chain,
-    total_supply: totalSupplyVal,
-    token_symbol: symbol,
-    decimals: dec,
-    block_number: blockNumber,
-    as_of: asOf,
-    source: supRes.endpoint,
-    evidence_sha256: evidenceHash({ chain, address, blockNumber, totalSupplyHex: supRes.result, decimals: dec }),
-    verdict: "verified",
-    confidence: 1.0,
-    reason,
-  };
 }
 
 async function fetchBlockscoutHolders(chain, address) {

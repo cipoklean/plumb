@@ -6,6 +6,8 @@ import http from "node:http";
 import { validatorPerformance } from "./beacon.mjs";
 import { gasPrice } from "./gas.mjs";
 import { tokenSupply, tokenHolders } from "./token.mjs";
+import { walletBalance } from "./wallet.mjs";
+import { tvlLookup } from "./tvl.mjs";
 
 const PORT = Number(process.env.PORT || 8710);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -38,6 +40,14 @@ function extractTokenFromQuery(rawq) {
     /\b(tether(?:\s+usd)?|usd\s+coin|wrapped\s+ether|wrapped\s+bitcoin|chainlink|uniswap|shiba\s+inu|lido\s+staked\s+eth(?:er)?|aerodrome|pancakeswap)\b/i
   );
   return named ? named[1] : null;
+}
+
+function extractAddressFromQuery(rawq) {
+  const text = String(rawq || "");
+  const evm = text.match(/0x[0-9a-fA-F]{40}/);
+  if (evm) return evm[0];
+  const ens = text.match(/[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*\.eth\b/i);
+  return ens ? ens[0] : null;
 }
 
 const routes = {
@@ -104,10 +114,49 @@ const routes = {
     return tokenHolders(token, chain);
   },
 
+  "/v1/wallet-balance": async (q) => {
+    const rawq = q.get("query") ?? q.get("question") ?? q.get("prompt") ?? "";
+    let address = q.get("address") ?? q.get("wallet") ?? null;
+    let chain = q.get("chain") ?? q.get("network") ?? null;
+    let token = q.get("token") ?? q.get("asset") ?? null;
+    if (!address && rawq) address = extractAddressFromQuery(rawq);
+    if (!chain && rawq) chain = extractChainFromQuery(rawq);
+    if (!token && rawq) token = extractTokenFromQuery(rawq);
+    if (!address) {
+      throw Object.assign(
+        new Error("missing required parameter: address (0x EVM address or .eth ENS name)"),
+        { http: 400 }
+      );
+    }
+    if (!chain) {
+      throw Object.assign(new Error("missing required parameter: chain"), { http: 400 });
+    }
+    return walletBalance(address, chain, token);
+  },
+
+  "/v1/tvl": async (q) => {
+    const rawq = q.get("query") ?? q.get("question") ?? q.get("prompt") ?? "";
+    let protocol = q.get("protocol") ?? q.get("pool") ?? q.get("token") ?? q.get("asset") ?? q.get("name") ?? null;
+    let chain = q.get("chain") ?? q.get("network") ?? null;
+    if (!protocol && rawq) protocol = rawq;
+    // A lone ?chain=Ethereum style call is a subject, not a filter.
+    if (!protocol && chain) {
+      protocol = chain;
+      chain = null;
+    }
+    if (!protocol) {
+      throw Object.assign(
+        new Error("missing required parameter: protocol (protocol name, chain name, or 0x token address)"),
+        { http: 400 }
+      );
+    }
+    return tvlLookup(protocol, chain);
+  },
+
   "/health": async () => ({
     ok: true,
     service: "plumbline",
-    version: "0.2.0",
+    version: "0.3.0",
     started_at: STARTED_AT,
     as_of: new Date().toISOString(),
     stats,
@@ -122,7 +171,8 @@ function recordStat(pathname, ok, queryStr, ms, errorMsg) {
   if (ok) bucket.ok++;
   else bucket.error++;
   if (!ok) {
-    stats.recent_errors.push({ ts: new Date().toISOString(), path: pathname, query: queryStr, ms, error: errorMsg });
+    // Public /health surface: never record raw caller query strings here.
+    stats.recent_errors.push({ ts: new Date().toISOString(), path: pathname, ms, error: errorMsg });
     if (stats.recent_errors.length > 20) stats.recent_errors.shift();
   }
   if (pathname !== "/health") {
@@ -166,7 +216,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`plumbline v0.2 listening on http://${HOST}:${PORT} — paths: ${Object.keys(routes).join(", ")}`);
+  console.log(`plumbline v0.3 listening on http://${HOST}:${PORT} — paths: ${Object.keys(routes).join(", ")}`);
 });
 
 for (const sig of ["SIGTERM", "SIGINT"]) {

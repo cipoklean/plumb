@@ -5,9 +5,11 @@ protocol: generic
 name: Plumbline Chain — verified on-chain truth
 description: 'Deterministic chain-verification intelligence read directly from public ground truth with
   a SHA-256 evidence hash on every answer: Ethereum beacon-chain state for validator effective balance
-  and slashing history (including 0x02 consolidated validators), multi-RPC quorum gas prices with native-token
-  transfer cost across 7 EVM chains, exact BigInt totalSupply() contract reads keyed by chain, and multi-source
-  indexer holder counts (Blockscout + GeckoTerminal + Ethplorer).'
+  and slashing history (including 0x02 consolidated validators), multi-RPC quorum gas prices with honest
+  quorum confidence and native-token transfer cost across 16 EVM chains, exact BigInt totalSupply()
+  contract reads pinned to a single block across an expanded canonical token set, multi-source
+  indexer holder counts (Blockscout + GeckoTerminal + Ethplorer), wallet native/ERC-20 balances with
+  on-chain ENS resolution, and DeFi TVL lookups (token DEX liquidity, chain TVL, parent-aware protocol TVL).'
 base_url: https://hermes-node.tail007e79.ts.net:8443
 docs:
   repository: https://github.com/cipoklean/plumb
@@ -43,9 +45,11 @@ endpoints:
 - path: /gas-price
   external_path: /v1/gas-price
   method: GET
-  description: Current transaction gas price in gwei via multi-RPC quorum plus EIP-1559 base/priority
-    fee breakdown and estimated 21,000-gas transfer fee in USD using the chain's native token spot price.
-    Supports ethereum, base, polygon, arbitrum, optimism, bsc, and avalanche (or their EIP-155 chain IDs).
+  description: Current transaction gas price in gwei via multi-RPC quorum with honest quorum_agreed
+    confidence plus EIP-1559 base/priority fee breakdown and estimated 21,000-gas transfer fee in USD
+    using the chain's native token spot price. Supports all 16 EVM chains — ethereum, base, polygon,
+    arbitrum, optimism, bsc, avalanche, linea, scroll, gnosis, zksync, celo, mantle, sonic, sepolia,
+    and base-sepolia — including real-world aliases like "Arbitrum One Layer 2" or "Base L2".
   intents:
   - GAS_PRICE_GENERAL
   params:
@@ -55,15 +59,19 @@ endpoints:
         type: string
         intents:
         - '*'
-        description: 'Blockchain network name or EIP-155 chain ID: ethereum (1), base (8453), polygon
-          (137), arbitrum (42161), optimism (10), bsc (56), or avalanche (43114). Common aliases (eth,
-          matic, arb, op, bnb, avax) are accepted.'
+        description: 'Blockchain network name, alias, or EIP-155 chain ID: ethereum (1), base (8453),
+          polygon (137), arbitrum (42161), optimism (10), bsc (56), avalanche (43114), linea (59144),
+          scroll (534352), gnosis (100), zksync (324), celo (42220), mantle (5000), sonic (146),
+          sepolia (11155111), or base-sepolia (84532). Aliases such as eth, matic, arb, op, bnb, avax,
+          and L1/L2 suffixes are accepted.'
 - path: /token-supply
   external_path: /v1/token-supply
   method: GET
-  description: Exact ERC-20 total supply in whole tokens (decimals applied via BigInt) read directly from
-    on-chain totalSupply() keyed by explicit chain and contract address. Supports ethereum, base, polygon,
-    arbitrum, optimism, bsc, and avalanche.
+  description: Exact ERC-20 total supply in whole tokens read directly from on-chain totalSupply(),
+    decimals() and symbol() calls all pinned to a single block height with strict decimals verification
+    (never assumed). Keyed by explicit chain and contract address across ethereum, base, polygon,
+    arbitrum, optimism, bsc, and avalanche, with an expanded canonical token set (LSTs, stablecoins,
+    L2 majors) plus any 0x contract address.
   intents:
   - TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL
   params:
@@ -74,8 +82,8 @@ endpoints:
         intents:
         - '*'
         description: Token symbol, full name, or 0x contract address, optionally with its chain (e.g.
-          'USDC on ethereum', 'ethereum:USDT', '0xA0b8...'). Preserve any named chain or contract address
-          verbatim.
+          'USDC on ethereum', 'ethereum:USDT', 'ether.fi ETH', '0xA0b8...'). Preserve any named chain
+          or contract address verbatim.
       optional:
       - name: chain
         type: string
@@ -83,6 +91,59 @@ endpoints:
         - '*'
         description: 'EVM chain name or EIP-155 chain ID: ethereum, base, polygon, arbitrum, optimism,
           bsc, or avalanche. Defaults to ethereum when omitted from both token and chain.'
+- path: /wallet-balance
+  external_path: /v1/wallet-balance
+  method: GET
+  description: 'Exact wallet balance on any of the 16 supported EVM chains, pinned to a single block:
+    native balance via eth_getBalance, or ERC-20 balanceOf() with strict on-chain decimals() and
+    symbol(). Accepts a 0x address or an ENS name (.eth resolved on-chain via the ENS registry,
+    ensideas fallback for CCIP-Read).'
+  intents:
+  - WALLET_BALANCE_CHECK_GENERAL
+  params:
+    query:
+      required:
+      - name: address
+        type: string
+        intents:
+        - '*'
+        description: Wallet address as 0x hex or an ENS name such as vitalik.eth.
+      - name: chain
+        type: string
+        intents:
+        - '*'
+        description: 'EVM chain name, alias, or EIP-155 chain ID (same 16 chains as /gas-price).'
+      optional:
+      - name: token
+        type: string
+        intents:
+        - '*'
+        description: 'Optional token filter — symbol, name, or 0x contract. Omit or pass native/MATIC/XDAI
+          for the chain''s native coin.'
+- path: /tvl
+  external_path: /v1/tvl
+  method: GET
+  description: 'DeFi TVL from DefiLlama with parent-protocol awareness: a bare chain name returns chain
+    TVL, a protocol name returns protocol TVL ("Aave" combines all versions, "Aave V3" returns that
+    deployment only), and a 0x token address returns summed DEX pool liquidity from DexScreener and
+    GeckoTerminal. Optional chain filter returns the per-chain slice.'
+  intents:
+  - TVL_LOOKUP_GENERAL
+  params:
+    query:
+      required:
+      - name: protocol
+        type: string
+        intents:
+        - '*'
+        description: 'Protocol name (e.g. Aave, Lido, Uniswap), chain name (e.g. Ethereum, Base, Solana),
+          or 0x token contract for DEX liquidity. Accepts "Aave on Arbitrum" style text.'
+      optional:
+      - name: chain
+        type: string
+        intents:
+        - '*'
+        description: 'Optional chain filter for protocol TVL, e.g. arbitrum, ethereum, base.'
 errors:
   message_path: error
   status_path: signal_status
@@ -97,6 +158,8 @@ semantics:
   - VALIDATOR_PERFORMANCE_VERIFY_GENERAL
   - GAS_PRICE_GENERAL
   - TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL
+  - WALLET_BALANCE_CHECK_GENERAL
+  - TVL_LOOKUP_GENERAL
 intent_mapping:
   VALIDATOR_PERFORMANCE_VERIFY_GENERAL:
     endpoint: /validator-performance
@@ -134,3 +197,40 @@ intent_mapping:
       total_supply:
         path: total_supply
         unit: whole tokens
+  WALLET_BALANCE_CHECK_GENERAL:
+    endpoint: /wallet-balance
+    input:
+      address:
+        from: address
+      chain:
+        from: chain
+      token:
+        from: token
+    output:
+      address:
+        path: address
+      chain:
+        path: chain
+      balance:
+        path: balance
+        unit: whole token units
+      token_symbol:
+        path: token_symbol
+      as_of:
+        path: as_of
+  TVL_LOOKUP_GENERAL:
+    endpoint: /tvl
+    input:
+      protocol:
+        from: protocol
+    output:
+      protocol_or_chain:
+        path: protocol_or_chain
+      tvl_usd:
+        path: tvl_usd
+        unit: USD
+      chain_tvl_usd:
+        path: chain_tvl_usd
+        unit: USD
+      as_of:
+        path: as_of
