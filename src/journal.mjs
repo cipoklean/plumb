@@ -3,9 +3,8 @@
 // explicitly enables. Never exposed over HTTP, never part of /health, and a
 // journal write failure must never fail a request.
 
-import { appendFile, rename, stat, mkdir } from "node:fs/promises";
+import { appendFile, rename, stat } from "node:fs/promises";
 import { chmodSync, existsSync } from "node:fs";
-import path from "node:path";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 let ready = false;
@@ -18,7 +17,10 @@ async function ensureFile() {
   if (ready && readyFor === jp) return;
   ready = false;
   readyFor = jp;
-  await mkdir(path.dirname(jp), { recursive: true });
+  // No recursive mkdir: the operator points at a path inside an existing
+  // directory. (fs.mkdir recursive on an uncreatable procfs/permission path
+  // never settles its promise — a permanent handle leak in tests and a slow
+  // promise leak per request in a long-running server.)
   if (!existsSync(jp)) {
     await appendFile(jp, "", { mode: 0o600 });
   }

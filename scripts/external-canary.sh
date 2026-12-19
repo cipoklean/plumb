@@ -114,9 +114,14 @@ expect_ok "edgar punctuated 2025 Form 10-K." \
   "$EDGAR_URL/v1/filings?entity=Apple&period=2025%20Form%2010-K." \
   '.signal_status=="ok" and .filing_count==1'
 
-# Unsupported period grammar is a handled refusal, not a crash.
-expect_err "edgar error refusal (nonsense period)" \
-  "$EDGAR_URL/v1/filings?entity=Apple&period=flibbertigibbet"
+# Unrecognized period text is ANSWERED with the disclosed 12-month default.
+expect_ok "edgar nonsense period -> disclosed default_last_12_months" \
+  "$EDGAR_URL/v1/filings?entity=Apple&period=flibbertigibbet" \
+  '.signal_status=="ok" and .period_basis=="default_last_12_months"'
+
+# A missing entity is still a handled error refusal, not a crash.
+expect_err "edgar error refusal (missing entity)" \
+  "$EDGAR_URL/v1/filings?entity=&period=2025"
 
 # --- verdict -----------------------------------------------------------------
 if [ "$FAILURES" -eq 0 ] && [ "$PING_FAILED" -eq 0 ]; then
