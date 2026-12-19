@@ -60,6 +60,90 @@ test("gas chain normalization accepts canonical names, aliases, and EIP-155 IDs"
   assert.throws(() => normalizeGasChain("solana"), /unsupported chain/);
 });
 
+test("0.3.6: decorated chain phrases resolve through the shared chain-phrase resolver", async (t) => {
+  // The exact node-shaped decorations from epoch 229: parenthesized aliases,
+  // chain ids and descriptive noise must resolve to the canonical chain.
+  const table = [
+    ["BNB Smart Chain (BSC, chain 56)", "bsc"],
+    ["Polygon PoS (chain 137)", "polygon"],
+    ["OP Mainnet (Optimism)", "optimism"],
+    ["Avalanche C-Chain (43114)", "avalanche"],
+    ["Base (Coinbase L2)", "base"],
+    ["Arbitrum One (chain id 42161)", "arbitrum"],
+    ["Ethereum Mainnet (ETH)", "ethereum"],
+    ["Sei (EVM)", "sei"],
+    ["Ethereum (L1)", "ethereum"],
+    ["eip155:8453", "base"],
+  ];
+  for (const [input, expected] of table) {
+    assert.equal(normalizeGasChain(input), expected, input);
+  }
+  // Two different known chains in one phrase are a conflict error, never a pick.
+  assert.throws(() => normalizeGasChain("Base (Arbitrum)"), (e) => {
+    assert.equal(e.http, 400);
+    assert.equal(e.conflict, true);
+    assert.match(e.message, /conflicting chains/);
+    return true;
+  });
+  // Nothing resolvable keeps the existing unknown-chain behaviour.
+  assert.throws(() => normalizeGasChain("Foo (Bar)"), /unsupported chain/);
+  // Undecorated inputs are unchanged.
+  assert.equal(normalizeGasChain("ethereum"), "ethereum");
+  assert.equal(normalizeGasChain("base"), "base");
+  assert.throws(() => normalizeGasChain("solana"), /unsupported chain/);
+
+  // Non-EVM decorated chains take the existing decline paths, never an error.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    const mk = (obj) => new Response(JSON.stringify(obj), { status: 200 });
+    if (u.includes("mempool.space")) return mk({ fastestFee: 12, halfHourFee: 9, hourFee: 6 });
+    if (u.includes("blockstream.info")) return mk({ "1": 12 });
+    if (u.includes("api.mainnet-beta.solana.com") || u.includes("solana-rpc")) {
+      const body = JSON.parse(init?.body || "{}");
+      if (body.method === "getRecentPrioritizationFees") {
+        return mk({ jsonrpc: "2.0", id: 1, result: [{ prioritizationFee: 5000, slot: 1 }] });
+      }
+      return mk({ jsonrpc: "2.0", id: 1, result: null });
+    }
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const sol = await gasPrice("Solana (SOL)");
+  assert.equal(sol.signal_status ?? "ok", "ok");
+  assert.equal(sol.status, "not_served");
+  assert.equal(sol.gas_price_gwei, null);
+  assert.match(sol.answer, /lamports/i);
+  const btc = await gasPrice("Bitcoin (BTC)");
+  assert.equal(btc.status, "not_served");
+  assert.equal(btc.gas_price_gwei, null);
+  assert.match(btc.answer, /sat\/vB/);
+});
+
+test("0.3.6: token supply resolves a decorated chain scope to its canonical chain", async (t) => {
+  stubErc20Rpc(t);
+  const out = await tokenSupply("USDC on BNB Smart Chain (BSC, chain 56)", null);
+  assert.equal(out.chain, "bsc");
+  assert.equal(out.chain_inferred, false);
+  assert.equal(out.token.toLowerCase(), "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d");
+});
+
+test("0.3.6: wallet chain param accepts decorated phrases", async (t) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init?.body || "{}");
+    const mk = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+    if (body.method === "eth_blockNumber") return mk("0x100");
+    if (body.method === "eth_getBalance") return mk("0xde0b6b3a7640000"); // 1 ether
+    if (body.method === "eth_chainId") return mk("0x89");
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32601, message: "nf" } }), { status: 200 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const out = await walletBalance("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045", "Polygon PoS (chain 137)", null);
+  assert.equal(out.chain, "polygon");
+  assert.equal(out.signal_status ?? "ok", "ok");
+});
+
 test("parseTokenAndChain extracts chain from colon, 'on', parens, and addresses", () => {
   assert.deepEqual(parseTokenAndChain("ethereum:USDC", null), { tokenInput: "USDC", chain: "ethereum" });
   assert.deepEqual(parseTokenAndChain("USDC on base", null), { tokenInput: "USDC", chain: "base" });
@@ -572,7 +656,7 @@ test("server.mjs records safe error codes and excludes /health from stats", () =
   const rs = src.match(/function recordStat\([^)]*\) \{[\s\S]*?\n\}/);
   assert.ok(rs, "recordStat not found");
   assert.ok(rs[0].includes('"/health"'), "recordStat must exclude /health");
-  assert.ok(src.includes('version: "0.3.5"'));
+  assert.ok(src.includes('version: "0.3.6"'));
 });
 
 test("validator id: plain, float and exponent forms of an integer are accepted; anything else is refused", () => {
@@ -1369,4 +1453,13 @@ test("0.3.5: journal writes 0600 JSONL, rotates at 5 MB, and never breaks on fai
   // write failure isolation: impossible path must not throw
   process.env.REQUEST_JOURNAL_PATH = "/proc/1/definitely-cannot-write/j.jsonl";
   await journalWrite({ d: 4 });
+});
+
+test("0.3.6: a short ticker aside never contradicts a named head chain", async () => {
+  const { normalizeGasChain } = await import("../src/gas.mjs");
+  assert.equal(normalizeGasChain("Base (ETH L2)"), "base");
+  assert.equal(normalizeGasChain("Arbitrum One (ETH gas token)"), "arbitrum");
+  assert.equal(normalizeGasChain("BNB Smart Chain (BSC, chain 56)"), "bsc");
+  assert.throws(() => normalizeGasChain("Base (Arbitrum)"), /conflicting chains/);
+  assert.throws(() => normalizeGasChain("Base (Ethereum)"), /conflicting chains/);
 });

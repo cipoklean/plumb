@@ -5,6 +5,7 @@
 import { requestSignal, rpcQuorum, rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
 import { decline } from "./scope.mjs";
 import { SOLANA_RPCS } from "./solana.mjs";
+import { resolveChainPhrase } from "./chainphrase.mjs";
 
 export const GAS_CHAINS = {
   ethereum: ["https://ethereum-rpc.publicnode.com", "https://rpc.mevblocker.io", "https://eth.drpc.org"],
@@ -183,15 +184,29 @@ function chainLookupKey(raw) {
     .trim();
 }
 
-export function normalizeGasChain(raw) {
-  let key = chainLookupKey(raw);
+// Single-candidate lookup: the pre-0.3.6 alias/suffix logic, returning null
+// instead of throwing so the shared phrase resolver can collect candidates.
+function gasChainLookup(form) {
+  let key = chainLookupKey(form);
+  if (!key) return null;
   for (;;) {
     const hyphen = key.replace(/ /g, "-");
     const resolved = GAS_CHAINS[key] ? key : GAS_CHAINS[hyphen] ? hyphen : CHAIN_ALIASES[key];
     if (resolved && GAS_CHAINS[resolved]) return resolved;
     const next = key.replace(CHAIN_SUFFIX_RE, "").trim();
-    if (!next || next === key) break;
+    if (!next || next === key) return null;
     key = next;
+  }
+}
+
+export function normalizeGasChain(raw) {
+  const r = resolveChainPhrase(raw, gasChainLookup);
+  if (r.status === "ok") return r.chain;
+  if (r.status === "conflict") {
+    const err = new Error(`conflicting chains '${r.chains.join("' and '")}' in '${raw}' — name exactly one chain`);
+    err.http = 400;
+    err.conflict = true;
+    throw err;
   }
   const err = new Error(`unsupported chain '${raw}'. supported: ${Object.keys(GAS_CHAINS).join(", ")}`);
   err.http = 400;
@@ -255,14 +270,20 @@ const SPECIAL_GAS = {
   starknet: "starknet", strk: "starknet",
 };
 
-function classifySpecialGasChain(raw) {
-  let key = chainLookupKey(raw);
+function specialGasLookup(form) {
+  let key = chainLookupKey(form);
+  if (!key) return null;
   for (;;) {
     if (SPECIAL_GAS[key]) return SPECIAL_GAS[key];
     const next = key.replace(CHAIN_SUFFIX_RE, "").trim();
     if (!next || next === key) return null;
     key = next;
   }
+}
+
+function classifySpecialGasChain(raw) {
+  const r = resolveChainPhrase(raw, specialGasLookup);
+  return r.status === "ok" ? r.chain : null;
 }
 
 export const STARKNET_RPCS = [
@@ -410,7 +431,8 @@ export async function gasPrice(chainRaw) {
   let chain = null;
   try {
     chain = normalizeGasChain(chainRaw);
-  } catch {
+  } catch (e) {
+    if (e?.conflict) throw e;
     chain = null;
   }
   if (!chain) {

@@ -9,6 +9,7 @@
 //    naming the exact source URL and timestamp in every answer.
 
 import { requestSignal, rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
+import { resolveChainPhrase } from "./chainphrase.mjs";
 import { oneScope, assertNoMalformedAddresses, decline } from "./scope.mjs";
 
 export const RPCS = {
@@ -267,15 +268,27 @@ function chainLookupKey(raw) {
     .trim();
 }
 
-export function normalizeChain(raw) {
-  let key = chainLookupKey(raw);
+function tokenChainLookup(form) {
+  let key = chainLookupKey(form);
+  if (!key) return null;
   for (;;) {
     const hyphen = key.replace(/ /g, "-");
     const resolved = RPCS[key] ? key : RPCS[hyphen] ? hyphen : CHAIN_ALIASES[key];
     if (resolved && RPCS[resolved]) return resolved;
     const next = key.replace(CHAIN_SUFFIX_RE, "").trim();
-    if (!next || next === key) break;
+    if (!next || next === key) return null;
     key = next;
+  }
+}
+
+export function normalizeChain(raw) {
+  const r = resolveChainPhrase(raw, tokenChainLookup);
+  if (r.status === "ok") return r.chain;
+  if (r.status === "conflict") {
+    const err = new Error(`conflicting chains '${r.chains.join("' and '")}' in '${raw}' — name exactly one chain`);
+    err.http = 400;
+    err.conflict = true;
+    throw err;
   }
   const err = new Error(`unsupported chain '${raw}'. supported: ${Object.keys(RPCS).join(", ")}`);
   err.http = 400;

@@ -8,6 +8,7 @@
 //     "Aave V3" returns that deployment only.
 
 import { requestSignal, evidenceHash, USER_AGENT, RpcError } from "./rpc.mjs";
+import { resolveChainPhrase } from "./chainphrase.mjs";
 import { assertNoMalformedAddresses, decline } from "./scope.mjs";
 
 const LLAMA_CHAINS_URL = "https://api.llama.fi/v2/chains";
@@ -92,20 +93,36 @@ const TVL_CHAIN_CANON = {
 
 const TVL_CHAIN_SUFFIX_RE = /(?:^|\s+)(?:layer\s*\d+|l\d+|network|chain|mainnet)$/;
 
-function canonChain(raw) {
-  let key = String(raw || "")
+function tvlChainLookup(form) {
+  let key = String(form || "")
     .trim()
     .toLowerCase()
     .replace(/^eip155:/, "")
     .replace(/[^a-z0-9]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+  if (!key) return null;
   for (;;) {
     if (TVL_CHAIN_CANON[key]) return TVL_CHAIN_CANON[key];
     const next = key.replace(TVL_CHAIN_SUFFIX_RE, "").trim();
-    if (!next || next === key) return key;
+    if (!next || next === key) return null;
     key = next;
   }
+}
+
+function canonChain(raw) {
+  // Unlike the hard normalizers, canonChain falls back to the raw key when
+  // nothing resolves (tvl's own unknown-chain handling decides the outcome).
+  const r = resolveChainPhrase(raw, tvlChainLookup);
+  if (r.status === "ok") return r.chain;
+  if (r.status === "conflict") return r.chains[0]; // conflicting inline scope is detected separately
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^eip155:/, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 // ---------------------------------------------------------------------------

@@ -11,7 +11,7 @@
 > cross-source correctness harness anyone can re-run.
 
 - **Track:** Hackathon Season II, Track 01 (Miners / Supply)
-- **Source release:** `v0.3.5` (19 Dec 2026 UTC) — versioned separately from any running deployment. Running endpoint health: `https://hermes-node.tail007e79.ts.net:8443/health`
+- **Source release:** `v0.3.6` (19 Dec 2026 UTC) — versioned separately from any running deployment. Running endpoint health: `https://hermes-node.tail007e79.ts.net:8443/health`
 - **Active Registration:** **`Reg #6355`** / slug **`plumbline-chain`** (`activation_status: active`, `routable: true`, wallet `0x51b0228bd9B8BF78CEDB11Cb485BA9F80cCf4655`)
 - **Active Intents (5):** `VALIDATOR_PERFORMANCE_VERIFY_GENERAL`, `GAS_PRICE_GENERAL`, `TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL`, `WALLET_BALANCE_CHECK_GENERAL`, `TVL_LOOKUP_GENERAL` *(HTTP `/v1/token-holders` is also implemented and tested locally, intentionally left undeclared on `#6355`)*
 - **Live Public Endpoint:** `https://hermes-node.tail007e79.ts.net:8443`
@@ -119,7 +119,7 @@ Paid mode requires a compatible Telegraph Purse build that enforces explicit rou
 
 ## Engineering Highlights (Verified)
 
-- **Live Active Miner (`Reg #6355` / `plumbline-chain`, v0.3.5 source release — 5 declared intents):**
+- **Live Active Miner (`Reg #6355` / `plumbline-chain`, v0.3.6 source release — 5 declared intents):**
   - Registration tx: `0x0062d5b4e5df9c8cdd984ee19d64b3838bd3a9739a7842678b055960e1561491` (Sepolia block `12287526`)
   - 3-intent expansion (`updateMiner`) tx: `0xd16bf5254de3cad263da6306662d1e93d0bd772ed085a620d4ce75cb6021fd47` (Sepolia block `12287598`); descriptor extended to 5 intents (`WALLET_BALANCE_CHECK_GENERAL`, `TVL_LOOKUP_GENERAL` added) in v0.3.x
   - Node status: `activation_status: "active"`; declared intents: Validator, Gas, Token Supply, Wallet Balance, TVL
@@ -127,9 +127,9 @@ Paid mode requires a compatible Telegraph Purse build that enforces explicit rou
 - **Zero npm dependencies:** standard-library Node.js 20+ (`node:http`, `node:crypto`, `fetch`, `node:test`).
 - **Exact decimal fields:** Use `total_supply_exact` or `balance_exact` for exact decimal values; JSON numbers can lose precision.
 - **Test & sustained reliability counts:**
-  - `node --test test/*.test.mjs`: **58/58** offline behavioral unit tests pass
-  - `npm run evalsim`: 28/28 live endpoint cases — **historical** result, not verified on the v0.3.5 source release
-  - Static ERC-20 registry on-chain verification: 55/55 — **historical** result, not verified on the v0.3.5 source release
+  - `node --test test/*.test.mjs`: **63/63** offline behavioral unit tests pass
+  - `npm run evalsim`: 28/28 live endpoint cases — **historical** result, not verified on the v0.3.6 source release
+  - Static ERC-20 registry on-chain verification: 55/55 — **historical** result, not verified on the v0.3.6 source release
   - 4-hourly cron (`evidence/correctness-log.md`): **148/149 (99.3%)** verified across 13 independent timestamped runs (Dec 5–8)
 
 

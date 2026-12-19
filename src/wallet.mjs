@@ -6,6 +6,7 @@
 // read is pinned to a single block height with honest latest-fallback.
 
 import { GAS_CHAINS, CHAIN_META, normalizeGasChain } from "./gas.mjs";
+import { chainCandidates, candidateForms } from "./chainphrase.mjs";
 import { oneScope, assertNoMalformedAddresses, decline } from "./scope.mjs";
 import { solanaNativeBalance, solanaSplBalance, solanaTokenDecline, isSolanaAddress, SPL_MINTS } from "./solana.mjs";
 import { requestSignal, rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
@@ -436,8 +437,18 @@ export function extractWalletParamsFromQuery(rawq) {
 // ---------------------------------------------------------------------------
 
 function solanaChainKey(raw) {
-  const key = String(raw || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
-  return key === "solana" || key === "sol" || key === "solana mainnet" || key === "solana mainnet beta";
+  const probe = (form) => {
+    const key = String(form || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+    return key === "solana" || key === "sol" || key === "solana mainnet" || key === "solana mainnet beta";
+  };
+  // Same decorated-phrase tolerance as the other normalizers: "Solana (SOL)"
+  // still takes the solana path, but only when nothing disagrees with it.
+  for (const candidate of chainCandidates(raw)) {
+    for (const form of candidateForms(candidate)) {
+      if (probe(form)) return true;
+    }
+  }
+  return false;
 }
 
 export async function walletBalance(addressRaw, chainRaw, tokenRaw = null, opts = {}) {
