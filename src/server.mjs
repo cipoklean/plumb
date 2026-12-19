@@ -230,7 +230,7 @@ const routes = {
   "/health": async () => ({
     ok: true,
     service: "plumbline",
-    version: "0.3.6",
+    version: "0.3.7",
     started_at: STARTED_AT,
     as_of: new Date().toISOString(),
     stats,
@@ -265,7 +265,7 @@ function recordStat(pathname, ok, queryStr, ms, errorCode, declined = false) {
       id: randomUUID(),
       ts: new Date().toISOString(),
       path: pathname,
-      version: "0.3.6",
+      version: "0.3.7",
       result: declined ? "declined" : ok ? "ok" : "error",
       ms,
       has_params: Boolean(queryStr),
@@ -357,7 +357,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`plumbline v0.3.6 listening on http://${HOST}:${PORT} — paths: ${Object.keys(routes).join(", ")}`);
+  console.log(`plumbline v0.3.7 listening on http://${HOST}:${PORT} — paths: ${Object.keys(routes).join(", ")}`);
 });
 
 for (const sig of ["SIGTERM", "SIGINT"]) {

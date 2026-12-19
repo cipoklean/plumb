@@ -501,6 +501,22 @@ async function poolTvl(pool, chain, asOf, rawAsked) {
   };
 }
 
+// Answer-wording helpers (0.3.7) — phrasing only; no numeric behaviour.
+export function usdApprox(v) {
+  // v: finite number >= 0
+  if (v >= 1e12) return `$${(v / 1e12).toFixed(2)} trillion`;
+  if (v >= 1e9) return `$${(v / 1e9).toFixed(2)} billion`;
+  if (v >= 1e6) return `$${(v / 1e6).toFixed(2)} million`;
+  return null;
+}
+export function usdPhrase(v) {
+  const exact = `$${v.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+  const approx = usdApprox(v);
+  return approx ? `about ${approx} (${exact})` : exact;
+}
+const pctPhrase = (x) => (typeof x === "number" && Number.isFinite(x) ? `${x >= 0 ? "+" : ""}${x.toFixed(2)}%` : null);
+const readAt = (asOf) => String(asOf).replace(/\.\d{3}Z$/, "Z");
+
 // ---------------------------------------------------------------------------
 // Case B — chain TVL
 // ---------------------------------------------------------------------------
@@ -527,7 +543,7 @@ async function chainTvl(query, asOf) {
     );
   }
   const tvl = round2(Number(entry.tvl));
-  const answer = `${entry.name} has $${tvl.toLocaleString("en-US")} in DeFi TVL (DefiLlama chain listing).`;
+  const answer = `${entry.name} has a total value locked (TVL) of ${usdPhrase(tvl)} across the DeFi protocols DefiLlama tracks on that chain, according to DefiLlama's chain listing, read at ${readAt(asOf)}.`;
   return {
     answer,
     requested: query,
@@ -541,7 +557,7 @@ async function chainTvl(query, asOf) {
     evidence_sha256: evidenceHash(entry),
     verdict: "verified",
     confidence: 1.0,
-    reason: `DefiLlama /v2/chains entry '${entry.name}'${entry.chainId != null ? ` (chainId ${entry.chainId})` : ""}; list cached up to 60s.`,
+    reason: `${answer} Source: DefiLlama /v2/chains entry '${entry.name}'${entry.chainId != null ? ` (chainId ${entry.chainId})` : ""}; list cached up to 60s.`,
   };
 }
 
@@ -663,11 +679,27 @@ async function protocolTvl(query, chain, asOf, rawAsked = null) {
     ? `${rawAsked.trim()} (listed on DefiLlama as ${canonNameEarly})`
     : canonNameEarly;
   const chainCanon = chain ? canonChain(chain) : null;
+
+  const chainTvls = Object.entries(cleanChainTvls)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([c, v]) => ({ chain: c, tvl_usd: round2(v) }));
+  const nChains = Object.keys(cleanChainTvls).length;
+
+  // Optional wording inputs — each clause is omitted when its data is
+  // missing or invalid; nothing null/undefined/NaN ever prints.
+  const listEntry = list.find((p) => p?.slug === targetSlug) || null;
+  const category = [data?.category, listEntry?.category].find((c) => typeof c === "string" && c.trim()) || null;
+  const p1 = pctPhrase(listEntry?.change_1d);
+  const p7 = pctPhrase(listEntry?.change_7d);
+  const categorySentence = category ? ` It is listed under ${category}.` : "";
+
   let chainTvlUsd = null;
   let matchedChain = null;
   let verdict = "verified";
   let confidence = 1.0;
   let answer;
+  let firstSentence;
   if (chainCanon) {
     matchedChain = Object.keys(cleanChainTvls).find((k) => canonChain(k) === chainCanon) || null;
     if (matchedChain) {
@@ -680,7 +712,9 @@ async function protocolTvl(query, chain, asOf, rawAsked = null) {
         );
       }
       chainTvlUsd = round2(Number(cleanChainTvls[matchedChain]));
-      answer = `${echoNameEarly} TVL on ${matchedChain} is $${chainTvlUsd.toLocaleString("en-US")} (global ${canonNameEarly} TVL across all chains: $${globalRounded.toLocaleString("en-US")}) (DefiLlama).`;
+      firstSentence = `${echoNameEarly} has a total value locked (TVL) of ${usdPhrase(chainTvlUsd)} on ${matchedChain}, according to DefiLlama, read at ${readAt(asOf)}.`;
+      // No change sentence here: the 1d/7d figures are global, not per chain.
+      answer = `${firstSentence} Across all chains ${canonNameEarly} holds ${usdPhrase(globalRounded)}.${categorySentence}`;
     } else {
       // No listing for this chain is not proof of zero deployment — the scope
       // is unknown, so the scored fields stay null rather than claiming a
@@ -688,20 +722,29 @@ async function protocolTvl(query, chain, asOf, rawAsked = null) {
       chainTvlUsd = null;
       verdict = "chain_not_listed";
       confidence = 0.7;
-      answer = `no DefiLlama TVL entry found for ${echoNameEarly} on '${chain}' (global ${canonNameEarly} TVL: $${globalRounded.toLocaleString("en-US")}).`;
+      firstSentence = `DefiLlama lists no TVL for ${echoNameEarly} on '${chain}', so no chain figure is returned rather than assuming zero.`;
+      answer = `${firstSentence} Across all chains ${canonNameEarly} has a total value locked (TVL) of ${usdPhrase(globalRounded)}, read at ${readAt(asOf)}.`;
     }
   } else {
-    const parentNote = isParentProtocol ? " (combined parent protocol across versions)" : "";
-    answer = `${echoNameEarly} has $${globalRounded.toLocaleString("en-US")} total DeFi TVL${parentNote} (DefiLlama).`;
+    const parentNote = isParentProtocol ? ", combined across its protocol versions" : "";
+    firstSentence = `${echoNameEarly} has a total value locked (TVL) of ${usdPhrase(globalRounded)}${parentNote}, according to DefiLlama, read at ${readAt(asOf)}.`;
+    answer = firstSentence + categorySentence;
+    if (nChains === 1) {
+      answer += ` Its TVL is on ${chainTvls[0].chain}.`;
+    } else if (nChains > 1) {
+      answer += ` It is deployed on ${nChains} chains; the largest is ${chainTvls[0].chain} with ${usdPhrase(chainTvls[0].tvl_usd)}.`;
+    }
+    if (p1 && p7) {
+      answer += ` TVL changed ${p1} over 1 day and ${p7} over 7 days (DefiLlama protocol list).`;
+    } else if (p1) {
+      answer += ` TVL changed ${p1} over 1 day (DefiLlama protocol list).`;
+    } else if (p7) {
+      answer += ` TVL changed ${p7} over 7 days (DefiLlama protocol list).`;
+    }
   }
 
-  const chainTvls = Object.entries(cleanChainTvls)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 8)
-    .map(([c, v]) => ({ chain: c, tvl_usd: round2(v) }));
-
   const name = data?.name || targetSlug;
-  const reason = `DefiLlama ${url}${isParentProtocol ? " parent aggregate" : ""}${chainCanon ? `; chain filter '${chain}'${matchedChain ? ` matched '${matchedChain}'` : " matched no deployment"}` : ""}; lists cached up to 60s.`;
+  const reason = `${firstSentence} Source: DefiLlama ${url}${isParentProtocol ? " parent aggregate" : ""}${chainCanon ? `; chain filter '${chain}'${matchedChain ? ` matched '${matchedChain}'` : " matched no deployment"}` : ""}; lists cached up to 60s.`;
   return {
     answer,
     requested: rawAsked || query,

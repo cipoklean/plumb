@@ -26,9 +26,9 @@ import { mkdtempSync, readFileSync as readFileSync2, existsSync, writeFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetTvlCache } from "../src/tvl.mjs";
-import { extractCleanChainTvls, parseTvlQuery, resolveProtocolSlug, tvlLookup } from "../src/tvl.mjs";
+import { extractCleanChainTvls, parseTvlQuery, resolveProtocolSlug, tvlLookup, usdApprox, usdPhrase } from "../src/tvl.mjs";
 import { evidenceHash, requestContext, rpcCall, RpcError } from "../src/rpc.mjs";
-import { tokenSupply } from "../src/token.mjs";
+import { tokenSupply, groupThousands } from "../src/token.mjs";
 import { validatorPerformance, normalizeValidatorId as normVid } from "../src/beacon.mjs";
 import { decideValidator, decideToken } from "../scripts/preflight.mjs";
 
@@ -656,7 +656,7 @@ test("server.mjs records safe error codes and excludes /health from stats", () =
   const rs = src.match(/function recordStat\([^)]*\) \{[\s\S]*?\n\}/);
   assert.ok(rs, "recordStat not found");
   assert.ok(rs[0].includes('"/health"'), "recordStat must exclude /health");
-  assert.ok(src.includes('version: "0.3.6"'));
+  assert.ok(src.includes('version: "0.3.7"'));
 });
 
 test("validator id: plain, float and exponent forms of an integer are accepted; anything else is refused", () => {
@@ -1462,4 +1462,130 @@ test("0.3.6: a short ticker aside never contradicts a named head chain", async (
   assert.equal(normalizeGasChain("BNB Smart Chain (BSC, chain 56)"), "bsc");
   assert.throws(() => normalizeGasChain("Base (Arbitrum)"), /conflicting chains/);
   assert.throws(() => normalizeGasChain("Base (Ethereum)"), /conflicting chains/);
+});
+
+// ---------------------------------------------------------------------------
+// 0.3.7 — answer wording (no numeric/verdict/confidence changes)
+// ---------------------------------------------------------------------------
+
+function stubLlama(t, { listEntry, detail }) {
+  resetTvlCache();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith("api.llama.fi/protocols")) return new Response(JSON.stringify(listEntry ? [listEntry] : []), { status: 200 });
+    if (u.endsWith("api.llama.fi/v2/chains")) return new Response(JSON.stringify([{ name: "Ethereum", tvl: 1e9 }]), { status: 200 });
+    if (u.includes("api.llama.fi/protocol/rocket-pool")) return new Response(JSON.stringify(detail), { status: 200 });
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; resetTvlCache(); });
+}
+
+test("0.3.7: protocol TVL answer carries grouped amount, category, chain, and 1d/7d change", async (t) => {
+  stubLlama(t, {
+    listEntry: { name: "Rocket Pool", slug: "rocket-pool", category: "Liquid Staking", change_1d: 4.12, change_7d: 5.86 },
+    detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 738552054.82 }], currentChainTvls: { Ethereum: 738552054.82 } },
+  });
+  const out = await tvlLookup("Rocket Pool", null);
+  assert.match(out.answer, /Rocket Pool has a total value locked \(TVL\) of about \$738\.55 million \(\$738,552,054\.82\), according to DefiLlama, read at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\./);
+  assert.match(out.answer, /It is listed under Liquid Staking\./);
+  assert.match(out.answer, /Its TVL is on Ethereum\./);
+  assert.match(out.answer, /TVL changed \+4\.12% over 1 day and \+5\.86% over 7 days/);
+  assert.equal(out.tvl_usd, 738552054.82);
+  const firstSentence = "Rocket Pool has a total value locked (TVL) of about $738.55 million ($738,552,054.82), according to DefiLlama, read at ";
+  assert.ok(out.reason.startsWith(firstSentence.slice(0, 80)));
+  assert.ok(out.reason.includes(" Source: DefiLlama "));
+});
+
+test("0.3.7: missing category/change data omits clauses; never prints null/undefined/NaN", async (t) => {
+  stubLlama(t, {
+    listEntry: { name: "Rocket Pool", slug: "rocket-pool", change_1d: null, change_7d: "n/a" },
+    detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 738552054.82 }], currentChainTvls: { Ethereum: 738552054.82 } },
+  });
+  const out = await tvlLookup("Rocket Pool", null);
+  assert.doesNotMatch(out.answer, /listed under/);
+  assert.doesNotMatch(out.answer, /TVL changed/);
+  assert.doesNotMatch(out.answer, /null|undefined|NaN/);
+});
+
+test("0.3.7: negative change renders signed; single-sided change only", async (t) => {
+  stubLlama(t, {
+    listEntry: { name: "Rocket Pool", slug: "rocket-pool", change_7d: -3.5 },
+    detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 738552054.82 }], currentChainTvls: { Ethereum: 738552054.82 } },
+  });
+  const out = await tvlLookup("Rocket Pool", null);
+  assert.match(out.answer, /TVL changed -3\.50% over 7 days/);
+  assert.doesNotMatch(out.answer, /over 1 day/);
+});
+
+test("0.3.7: multi-chain protocol names the largest deployment", async (t) => {
+  stubLlama(t, {
+    listEntry: { name: "Rocket Pool", slug: "rocket-pool" },
+    detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 5e8 }], currentChainTvls: { Ethereum: 4e8, Arbitrum: 1e8 } },
+  });
+  const out = await tvlLookup("Rocket Pool", null);
+  assert.match(out.answer, /It is deployed on 2 chains; the largest is /);
+});
+
+test("0.3.7: chain-scoped match keeps chain figure scored and global in text", async (t) => {
+  stubLlama(t, {
+    listEntry: { name: "Rocket Pool", slug: "rocket-pool" },
+    detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 5e8 }], currentChainTvls: { Ethereum: 4e8, Arbitrum: 1e8 } },
+  });
+  const out = await tvlLookup("Rocket Pool", "ethereum");
+  assert.match(out.answer, / on Ethereum, according to DefiLlama, read at /);
+  assert.match(out.answer, /Across all chains .* holds /);
+  assert.equal(out.tvl_usd, 400000000);
+  assert.equal(out.global_tvl_usd, 500000000);
+  assert.doesNotMatch(out.answer, /TVL changed/);
+});
+
+test("0.3.7: chain_not_listed declines the chain figure without assuming zero", async (t) => {
+  stubLlama(t, {
+    listEntry: { name: "Rocket Pool", slug: "rocket-pool" },
+    detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 5e8 }], currentChainTvls: { Ethereum: 5e8 } },
+  });
+  const out = await tvlLookup("Rocket Pool", "arbitrum");
+  assert.match(out.answer, /lists no TVL for .* so no chain figure is returned rather than assuming zero/);
+  assert.equal(out.tvl_usd, null);
+  assert.equal(out.verdict, "chain_not_listed");
+});
+
+test("0.3.7: sub-million amounts print exact without 'about'", async (t) => {
+  stubLlama(t, {
+    listEntry: { name: "Rocket Pool", slug: "rocket-pool" },
+    detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 123456.78 }], currentChainTvls: { Ethereum: 123456.78 } },
+  });
+  const out = await tvlLookup("Rocket Pool", null);
+  assert.ok(out.answer.includes("$123,456.78"));
+  assert.ok(!out.answer.includes("about"));
+});
+
+test("0.3.7: usdPhrase/usdApprox scaling units", () => {
+  assert.equal(usdPhrase(4360234611.82), "about $4.36 billion ($4,360,234,611.82)");
+  assert.equal(usdApprox(999999), null);
+});
+
+test("0.3.7: chain TVL answer wording", async (t) => {
+  resetTvlCache();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith("api.llama.fi/protocols")) return new Response(JSON.stringify([]), { status: 200 });
+    if (u.endsWith("api.llama.fi/v2/chains")) return new Response(JSON.stringify([{ name: "Ethereum", tvl: 6e10 }]), { status: 200 });
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; resetTvlCache(); });
+  const out = await tvlLookup("Ethereum", null);
+  assert.match(out.answer, /has a total value locked \(TVL\) of about .* across the DeFi protocols DefiLlama tracks on that chain/);
+});
+
+test("0.3.7: token supply answer carries grouped supply, raw, and decimals", async (t) => {
+  stubErc20Rpc(t, { supply: 10n ** 27n, decimals: 18 });
+  const out = await tokenSupply("UNI", null);
+  assert.match(out.answer, /^The total supply of UNI \(0x[0-9a-fA-F]{40}\) on ethereum is 1,000,000,000 UNI at block \d+ \(raw 1000000000000000000000000000 with 18 decimals\), read on-chain with totalSupply\(\)/);
+  assert.equal(groupThousands("603501051.644182"), "603,501,051.644182");
+  assert.equal(groupThousands("999"), "999");
+  assert.equal(groupThousands("1000"), "1,000");
+  assert.equal(groupThousands("0.000001"), "0.000001");
 });

@@ -780,7 +780,7 @@ export async function tokenSupply(tokenRaw, chainRaw) {
     );
   }
   const inferNote = chainInferred ? ` (${chainBasis || "no chain named; chain inferred"})` : "";
-  const answer = `Total supply of ${label} on ${chain}: ${supplyStr} ${symbol || "tokens"}${blkNote}${unpinnedNote}${inferNote}.`;
+  const answer = `The total supply of ${label} on ${chain} is ${groupThousands(supplyStr)} ${symbol || "tokens"}${blkNote}${unpinnedNote} (raw ${raw.toString()} with ${dec} decimals), read on-chain with totalSupply()${inferNote}.`;
   const pinnedNote = blockPinned ? `block-pinned at ${usedTag}` : "latest-block fallback (pinned block unavailable on all endpoints)";
   const reason = `Direct on-chain eth_call totalSupply() on ${chain} (${dec} decimals, BigInt scaling, ${pinnedNote}; ${chain} contract only${chainInferred ? `, inferred as the sole supported chain for ${address}` : ""}).`;
 
@@ -805,6 +805,12 @@ export async function tokenSupply(tokenRaw, chainRaw) {
     chain_basis: chainInferred ? chainBasis || "no chain named; chain inferred" : null,
     reason,
   };
+}
+
+export function groupThousands(str) {
+  const [whole, frac] = String(str).split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return frac === undefined ? grouped : `${grouped}.${frac}`;
 }
 
 export function decodeAbiString(hex) {
