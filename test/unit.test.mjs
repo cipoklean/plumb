@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { epochOrNull, normalizeValidatorId } from "../src/beacon.mjs";
-import { normalizeGasChain, computeQuorumConfidence, round6 } from "../src/gas.mjs";
+import { normalizeGasChain, computeQuorumConfidence, round6, gasPrice, starknetGas } from "../src/gas.mjs";
 import {
   normalizeChain,
   parseTokenAndChain,
@@ -18,11 +18,17 @@ import {
   formatExactDecimal,
   TOKENS,
 } from "../src/token.mjs";
-import { ensNamehash, keccak256Hex, isValidEvmAddress, validateEnsName, extractWalletParamsFromQuery } from "../src/wallet.mjs";
+import { ensNamehash, keccak256Hex, isValidEvmAddress, validateEnsName, extractWalletParamsFromQuery, walletBalance } from "../src/wallet.mjs";
+import { solanaNativeBalance, solanaSplBalance } from "../src/solana.mjs";
+import { resolveTokenAcrossChains } from "../src/token.mjs";
+import { journalWrite } from "../src/journal.mjs";
+import { mkdtempSync, readFileSync as readFileSync2, existsSync, writeFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { resetTvlCache } from "../src/tvl.mjs";
 import { extractCleanChainTvls, parseTvlQuery, resolveProtocolSlug, tvlLookup } from "../src/tvl.mjs";
 import { evidenceHash, requestContext, rpcCall, RpcError } from "../src/rpc.mjs";
 import { tokenSupply } from "../src/token.mjs";
-import { gasPrice } from "../src/gas.mjs";
 import { validatorPerformance, normalizeValidatorId as normVid } from "../src/beacon.mjs";
 import { decideValidator, decideToken } from "../scripts/preflight.mjs";
 
@@ -307,7 +313,7 @@ test("computeQuorumConfidence uses a true even-sample median and a 0.005 gwei fl
   assert.equal(lone.confidence, 0.8);
 });
 
-test("parseTokenRequest refuses cross-chain aggregate supply asks with http 400", () => {
+test("parseTokenRequest marks cross-chain aggregate supply asks for an honest decline", () => {
   for (const q of [
     "USDC across all chains",
     "total supply of USDT on all chains",
@@ -315,14 +321,11 @@ test("parseTokenRequest refuses cross-chain aggregate supply asks with http 400"
     "aggregate supply of WETH",
     "global circulating USDC",
   ]) {
-    assert.throws(() => parseTokenRequest(q, null), (e) => {
-      assert.equal(e.http, 400);
-      assert.match(e.message, /cross-chain aggregate supply/);
-      return true;
-    }, q);
+    const parsed = parseTokenRequest(q, null);
+    assert.equal(parsed.aggregate, true, q);
   }
-  // A plain single-chain ask still parses.
-  assert.deepEqual(parseTokenRequest("USDC on base", null), { tokenInput: "USDC", chain: "base", chainGiven: true });
+  // A plain single-chain ask still parses with no aggregate mark.
+  assert.deepEqual(parseTokenRequest("USDC on base", null), { tokenInput: "USDC", chain: "base", chainGiven: true, aggregate: false });
 });
 
 test("formatExactDecimal renders exact decimals without truncating dust", () => {
@@ -569,7 +572,7 @@ test("server.mjs records safe error codes and excludes /health from stats", () =
   const rs = src.match(/function recordStat\([^)]*\) \{[\s\S]*?\n\}/);
   assert.ok(rs, "recordStat not found");
   assert.ok(rs[0].includes('"/health"'), "recordStat must exclude /health");
-  assert.ok(src.includes('version: "0.3.4"'));
+  assert.ok(src.includes('version: "0.3.5"'));
 });
 
 test("validator id: plain, float and exponent forms of an integer are accepted; anything else is refused", () => {
@@ -583,7 +586,7 @@ test("validator id: plain, float and exponent forms of an integer are accepted; 
   assert.equal(normalizeValidatorId(""), null);
 });
 
-test("/v1/token-supply refuses cross-chain aggregate via ?query= exactly like ?token=", async () => {
+test("/v1/token-supply honestly declines cross-chain aggregate via ?query= exactly like ?token=", async () => {
   const port = 18777;
   const root = fileURLToPath(new URL("..", import.meta.url));
   const child = spawn(process.execPath, ["src/server.mjs"], {
@@ -608,11 +611,13 @@ test("/v1/token-supply refuses cross-chain aggregate via ?query= exactly like ?t
     const viaToken = await (
       await fetch(`http://127.0.0.1:${port}/v1/token-supply?token=USDC+across+all+chains`)
     ).json();
-    assert.equal(viaQuery.signal_status, "error");
-    assert.equal(viaToken.signal_status, "error");
-    assert.match(viaQuery.error, /cross-chain aggregate supply/);
-    // The raw-query guard must produce the identical refusal as the token param.
-    assert.equal(viaQuery.error, viaToken.error);
+    assert.equal(viaQuery.signal_status, "ok");
+    assert.equal(viaToken.signal_status, "ok");
+    assert.equal(viaQuery.status, "not_served");
+    assert.equal(viaQuery.total_supply, null);
+    assert.match(viaQuery.answer, /aggregate/i);
+    // The raw-query path must produce the identical decline as the token param.
+    assert.equal(viaQuery.answer, viaToken.answer);
   } finally {
     child.kill("SIGTERM");
   }
@@ -695,17 +700,46 @@ test("H-03: malformed address-like tokens rejected before extraction", () => {
   }
 });
 
-test("H-03: multichain symbol without chain scope is refused; unique symbols still resolve", async () => {
+// Offline ERC-20 RPC mock: blockNumber pin + totalSupply/decimals/symbol reads.
+function stubErc20Rpc(t, { supply = 1000n * 10n ** 6n, decimals = 6, symbolHex = null } = {}) {
+  const realFetch = globalThis.fetch;
+  const word = (n) => "0x" + n.toString(16).padStart(64, "0");
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init?.body || "{}");
+    const mk = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+    if (body.method === "eth_blockNumber") return mk("0x100");
+    if (body.method === "eth_call") {
+      const data = body.params?.[0]?.data || "";
+      if (data.startsWith("0x18160ddd")) return mk(word(supply));
+      if (data.startsWith("0x313ce567")) return mk(word(BigInt(decimals)));
+      if (data.startsWith("0x95d89b41")) return mk(symbolHex || "0x");
+    }
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+}
+
+test("0.3.5: unscoped symbols default to ethereum / canonical home chain with disclosure", async (t) => {
+  stubErc20Rpc(t);
   const homes = Object.keys(TOKENS).filter((c) => TOKENS[c]?.USDC);
   assert.ok(homes.length > 1, "USDC fixture expectation: multichain");
-  await assert.rejects(() => tokenSupply("USDC", null), (e) => {
-    assert.equal(e.http, 400);
-    assert.match(e.message, /multiple chains/);
-    return true;
-  });
-  // unique symbols keep resolving unscoped (only one registry home)
-  const shibHomes = Object.keys(TOKENS).filter((c) => TOKENS[c]?.SHIB);
-  assert.equal(shibHomes.length, 1);
+  const out = await tokenSupply("USDC", null);
+  assert.equal(out.chain, "ethereum");
+  assert.equal(out.chain_inferred, true);
+  assert.match(out.chain_basis, /no chain named/);
+  assert.match(out.answer, /no chain named/);
+  // UNI/UNI-like registry symbols default to ethereum as well.
+  const uni = await tokenSupply("UNI", null);
+  assert.equal(uni.chain, "ethereum");
+  assert.equal(uni.token.toLowerCase(), "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984");
+  // AERO's canonical home is base — a static-registry home beats other chains.
+  const aero = await tokenSupply("AERO", null);
+  assert.equal(aero.chain, "base");
+  assert.equal(aero.chain_inferred, true);
+  // Explicit scope always wins over the default.
+  const scoped = await tokenSupply("USDC on base", null);
+  assert.equal(scoped.chain, "base");
+  assert.equal(scoped.chain_inferred, false);
 });
 
 test("H-03: ARB as asset vs 'on ARB' as scope; multiple distinct assets rejected", () => {
@@ -1047,4 +1081,292 @@ test("gas missing priority fee: null in fields, never zero", async () => {
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+// ---------------------------------------------------------------------------
+// 0.3.5 — three outcomes: answered / honest decline / error
+// ---------------------------------------------------------------------------
+
+test("0.3.5: dynamic resolution picks the largest market-cap candidate and refuses zero-evidence copycats", async (t) => {
+  const realFetch = globalThis.fetch;
+  const items = (list) => new Response(JSON.stringify({ items: list }), { status: 200 });
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("eth.blockscout") && u.includes("q=SAFE")) {
+      return items([
+        { address_hash: "0xREAL", symbol: "SAFE", name: "Safe", holders_count: "12280", circulating_market_cap: "45284329", type: "ERC-20" },
+        { address_hash: "0xDUST", symbol: "SAFE", name: "yieldfarming.insure", holders_count: "2653", circulating_market_cap: null, type: "ERC-20" },
+      ]);
+    }
+    if (u.includes("blockscout") && u.includes("q=SAFE")) return items([]);
+    if (u.includes("geckoterminal")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const hit = await resolveTokenAcrossChains("SAFE");
+  assert.equal(hit.address, "0xREAL");
+  assert.equal(hit.chain, "ethereum");
+  assert.match(hit.chainBasis, /no chain named/);
+
+  // Zero-evidence copycat clusters never win: <50 holders and no real mcap.
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("blockscout")) {
+      return items([
+        { address_hash: "0xFAKE", symbol: "KAU", name: "Kinesis Gold", holders_count: "16", circulating_market_cap: "311439367", type: "ERC-20" },
+      ]);
+    }
+    if (u.includes("geckoterminal")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    return new Response("nf", { status: 404 });
+  };
+  const none = await resolveTokenAcrossChains("Kinesis Gold");
+  assert.equal(none, null, "a 16-holder paper-mcap copycat cluster must not resolve");
+});
+
+test("0.3.5: unknown token resolves to an honest decline with total_supply null", async (t) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("blockscout")) return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    if (u.includes("geckoterminal")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const out = await tokenSupply("Zzyzx NotAToken", null);
+  assert.equal(out.status, "not_served");
+  assert.equal(out.verdict, "not_served");
+  assert.equal(out.confidence, 0);
+  assert.equal(out.total_supply, null);
+  assert.match(out.answer, /could not be verified/);
+  // aggregate asks decline too
+  const agg = await tokenSupply("USDC across all chains", null);
+  assert.equal(agg.status, "not_served");
+  assert.equal(agg.total_supply, null);
+  assert.match(agg.answer, /aggregate/i);
+});
+
+test("0.3.5: solana native balance parses slot context and lamports exactly", async (t) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init?.body || "{}");
+    const mk = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+    if (body.method === "getBalance") return mk({ context: { slot: 123456 }, value: 40699364 });
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const out = await solanaNativeBalance("vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg");
+  assert.equal(out.chain, "solana");
+  assert.equal(out.token_symbol, "SOL");
+  assert.equal(out.balance_exact, "0.040699364");
+  assert.equal(out.block_pinned, false);
+  assert.equal(out.slot, 123456);
+});
+
+test("0.3.5: solana SPL balances sum every token account of the mint", async (t) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init?.body || "{}");
+    const mk = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+    if (body.method === "getTokenAccountsByOwner") {
+      assert.equal(body.params[1].mint, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+      return mk({
+        context: { slot: 99 },
+        value: [
+          { account: { data: { parsed: { info: { tokenAmount: { amount: "1000000", decimals: 6 } } } } } },
+          { account: { data: { parsed: { info: { tokenAmount: { amount: "250000", decimals: 6 } } } } } },
+        ],
+      });
+    }
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const out = await solanaSplBalance("vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg", "USDC");
+  assert.equal(out.balance_exact, "1.25");
+  assert.equal(out.token_accounts, 2);
+  assert.equal(out.token_symbol, "USDC");
+});
+
+test("0.3.5: wallet solana dispatch — malformed inputs error, unknown SPL declines, unsupported chains decline", async () => {
+  await assert.rejects(
+    () => walletBalance("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045", "solana", null),
+    (e) => e.http === 400
+  );
+  await assert.rejects(() => walletBalance("not-base58!!!", "solana", null), (e) => e.http === 400);
+  const spl = await walletBalance("vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg", "solana", "BONK");
+  assert.equal(spl.status, "not_served");
+  assert.equal(spl.balance, null);
+  const uns = await walletBalance("vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg", "tron", null);
+  assert.equal(uns.status, "not_served");
+  assert.equal(uns.balance, null);
+  assert.match(uns.answer, /not served/);
+});
+
+test("0.3.5: starknet headline is the l2 price in wei, falling back to l1", async (t) => {
+  const realFetch = globalThis.fetch;
+  const blk = (l2, l1) => (url, init) => {
+    const body = JSON.parse(init?.body || "{}");
+    const mk = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+    if (body.method === "starknet_getBlockWithTxHashes") {
+      return mk({
+        block_number: 777,
+        l2_gas_price: { price_in_wei: l2, price_in_fri: "0x10" },
+        l1_gas_price: { price_in_wei: l1, price_in_fri: "0x20" },
+        l1_data_gas_price: { price_in_wei: "0x1", price_in_fri: "0x1" },
+      });
+    }
+    return new Response("nf", { status: 404 });
+  };
+  globalThis.fetch = blk("0x8b41a", "0x3f082b25");
+  t.after(() => { globalThis.fetch = realFetch; });
+  const out = await starknetGas();
+  assert.equal(out.headline_price, "l2_gas_price");
+  assert.equal(out.gas_price_wei, String(0x8b41a));
+  assert.equal(out.block_number, 777);
+  assert.match(out.answer, /L2 gas price/);
+  // zero l2 -> l1 headline
+  globalThis.fetch = blk("0x0", "0x3f082b25");
+  const out2 = await starknetGas();
+  assert.equal(out2.headline_price, "l1_gas_price");
+  assert.equal(out2.gas_price_wei, String(0x3f082b25));
+});
+
+test("0.3.5: bitcoin and solana gas declines carry native-unit facts, and degrade without them", async (t) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes("mempool.space")) {
+      return new Response(JSON.stringify({ fastestFee: 12, halfHourFee: 8, hourFee: 5 }), { status: 200 });
+    }
+    const body = JSON.parse(init?.body || "{}");
+    if (body.method === "getRecentPrioritizationFees") {
+      const mk = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+      return mk([{ prioritizationFee: 100 }, { prioritizationFee: 5000 }, { prioritizationFee: 900 }]);
+    }
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const btc = await gasPrice("Bitcoin");
+  assert.equal(btc.status, "not_served");
+  assert.equal(btc.gas_price_gwei, null);
+  assert.match(btc.answer, /sat\/vB/);
+  assert.match(btc.answer, /fastest ~12 sat\/vB/);
+  const sol = await gasPrice("solana");
+  assert.equal(sol.status, "not_served");
+  assert.match(sol.answer, /lamports/);
+  assert.match(sol.answer, /5,000 lamports/);
+  assert.match(sol.answer, /900 micro-lamports/);
+  // upstream failure -> decline without numbers, still honest
+  globalThis.fetch = async () => new Response("down", { status: 500 });
+  const btc2 = await gasPrice("bitcoin");
+  assert.equal(btc2.status, "not_served");
+  assert.equal(btc2.gas_price_gwei, null);
+  assert.match(btc2.answer, /sat\/vB/);
+  assert.equal(btc2.fee_rates_sat_per_vb, null);
+  const zz = await gasPrice("Zzyzx Chain");
+  assert.equal(zz.status, "not_served");
+  assert.equal(zz.gas_price_gwei, null);
+});
+
+test("0.3.5: pool grammar parses dex/pair/fee and picks the largest exact reserve", async (t) => {
+  const { parsePoolQuery } = await import("../src/tvl.mjs");
+  const p = parsePoolQuery("Orca SOL/USDC 0.04% pool");
+  assert.deepEqual({ dex: p.dex, a: p.a, b: p.b, fee: p.fee }, { dex: "orca", a: "SOL", b: "USDC", fee: 0.04 });
+  assert.equal(parsePoolQuery("aave"), null);
+  assert.equal(parsePoolQuery("SOL/USDC"), null, "no dex word -> not pool grammar");
+
+  resetTvlCache();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("search/pools")) {
+      return new Response(JSON.stringify({
+        data: [
+          { id: "solana_big", attributes: { name: "SOL / USDC", address: "BigPool", reserve_in_usd: "14975050.65" }, relationships: { dex: { data: { id: "orca" } } } },
+          { id: "solana_small", attributes: { name: "SOL / USDC", address: "SmallPool", reserve_in_usd: "1000" }, relationships: { dex: { data: { id: "orca" } } } },
+          { id: "solana_raydium", attributes: { name: "SOL / USDC", address: "RayPool", reserve_in_usd: "99999999" }, relationships: { dex: { data: { id: "raydium" } } } },
+        ],
+      }), { status: 200 });
+    }
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const out = await tvlLookup("Orca SOL/USDC 0.04% pool", null);
+  assert.equal(out.verdict, "verified");
+  assert.equal(out.tvl_usd, 14975050.65, "largest reserve among dex+pair-exact candidates, raydium excluded");
+  assert.equal(out.pool_address, "BigPool");
+  assert.equal(out.fee_tier_verified, false, "source carries no fee tiers — tier unverifiable");
+  assert.match(out.answer, /fee tier could not be verified/);
+  assert.equal(out.requested, "Orca SOL/USDC 0.04% pool");
+  resetTvlCache();
+});
+
+test("0.3.5: tvl answers echo the asked name when it differs from canonical", async (t) => {
+  resetTvlCache();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith("api.llama.fi/protocols")) return new Response(JSON.stringify([{ name: "Sky", slug: "sky-lending" }]), { status: 200 });
+    if (u.endsWith("api.llama.fi/v2/chains")) return new Response(JSON.stringify([{ name: "Ethereum", tvl: 1e9 }]), { status: 200 });
+    if (u.includes("api.llama.fi/protocol/sky")) {
+      return new Response(JSON.stringify({
+        name: "Sky",
+        tvl: [{ totalLiquidityUSD: 5e9 }],
+        currentChainTvls: { Ethereum: 5e9 },
+      }), { status: 200 });
+    }
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const out = await tvlLookup("MakerDAO", null);
+  assert.match(out.answer, /MakerDAO \(listed on DefiLlama as Sky\)/);
+  assert.equal(out.requested, "MakerDAO");
+  assert.equal(out.tvl_usd, 5e9);
+  resetTvlCache();
+});
+
+test("0.3.5: unknown tvl protocol declines with tvl_usd null", async (t) => {
+  resetTvlCache();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith("api.llama.fi/protocols")) return new Response(JSON.stringify([{ name: "Aave", slug: "aave" }]), { status: 200 });
+    if (u.endsWith("api.llama.fi/v2/chains")) return new Response(JSON.stringify([{ name: "Ethereum", tvl: 1e9 }]), { status: 200 });
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const out = await tvlLookup("Zzyzx Nonexistent Protocol", null);
+  assert.equal(out.status, "not_served");
+  assert.equal(out.tvl_usd, null);
+  assert.match(out.answer, /not a DeFi protocol/);
+  resetTvlCache();
+});
+
+test("0.3.5: journal writes 0600 JSONL, rotates at 5 MB, and never breaks on failure", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "journal-test-"));
+  const jp = join(dir, "j.jsonl");
+  const prev = process.env.REQUEST_JOURNAL_PATH;
+  t.after(() => {
+    if (prev === undefined) delete process.env.REQUEST_JOURNAL_PATH;
+    else process.env.REQUEST_JOURNAL_PATH = prev;
+  });
+  // off: no file
+  delete process.env.REQUEST_JOURNAL_PATH;
+  await journalWrite({ a: 1 });
+  assert.equal(existsSync(jp), false);
+  // on: one line per write, 0600 perms
+  process.env.REQUEST_JOURNAL_PATH = jp;
+  await journalWrite({ a: 1 });
+  await journalWrite({ b: 2 });
+  const lines = readFileSync2(jp, "utf8").trim().split("\n");
+  assert.equal(lines.length, 2);
+  assert.deepEqual(JSON.parse(lines[0]), { a: 1 });
+  assert.equal((statSync(jp).mode & 0o777).toString(8), "600");
+  // rotation: oversize file moves to .1 and keeps one backup
+  writeFileSync(jp, "x".repeat(5 * 1024 * 1024 + 10));
+  await journalWrite({ c: 3 });
+  assert.equal(existsSync(`${jp}.1`), true);
+  assert.deepEqual(JSON.parse(readFileSync2(jp, "utf8").trim()), { c: 3 });
+  // write failure isolation: impossible path must not throw
+  process.env.REQUEST_JOURNAL_PATH = "/proc/1/definitely-cannot-write/j.jsonl";
+  await journalWrite({ d: 4 });
 });

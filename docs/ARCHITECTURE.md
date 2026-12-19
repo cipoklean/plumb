@@ -5,7 +5,7 @@ HTTP GET/POST -> src/server.mjs
   -> strictParams (conflicting duplicates) + cross-alias agreement (single/oneScope)
   -> route module: gas.mjs | beacon.mjs | token.mjs | wallet.mjs | tvl.mjs
   -> src/rpc.mjs (JSON-RPC quorum/failover) or public indexer (Blockscout/GeckoTerminal/DefiLlama/coinbase)
-  -> canonical bound checks -> signal_status envelope (HTTP 200, or 502-shaped error envelope)
+  -> canonical bound checks -> signal_status envelope (HTTP 200: answered, honest decline `status:"not_served"` with null scored fields, or `signal_status:"error"` for malformed input/upstream outage)
 ```
 
 `health` is not a business request. Every upstream read shares the per-request
@@ -20,3 +20,14 @@ Failure modes and where tests live:
 - positive dust must never display as zero; token scaling tests
 - pinned-block failure falls back to latest with `block_number:null` + `attempted_block_number`; wallet fallback test
 - validator evidence missing index/status can only HOLD in preflight; scripts/preflight.mjs tests in test/unit.test.mjs
+
+Three outcomes (0.3.5): answered / honest decline / error. Declines cover
+well-formed but unservable questions — non-EVM gas (Bitcoin/Solana answered
+with real native-unit fee facts), unknown tokens/protocols/chains, cross-chain
+aggregate asks — and never carry fabricated numbers. Unscoped token/wallet
+questions default to ethereum or the token's canonical home chain with
+chain_inferred disclosure. Solana wallet balances live in src/solana.mjs;
+Starknet gas in src/gas.mjs; pool grammar resolution in src/tvl.mjs.
+Opt-in REQUEST_JOURNAL_PATH appends one JSON line per /v1 request locally
+(0600, rotated at 5 MB, never exposed over HTTP); tests for all of the above
+live in test/unit.test.mjs.

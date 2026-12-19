@@ -6,7 +6,8 @@
 // read is pinned to a single block height with honest latest-fallback.
 
 import { GAS_CHAINS, CHAIN_META, normalizeGasChain } from "./gas.mjs";
-import { oneScope, assertNoMalformedAddresses } from "./scope.mjs";
+import { oneScope, assertNoMalformedAddresses, decline } from "./scope.mjs";
+import { solanaNativeBalance, solanaSplBalance, solanaTokenDecline, isSolanaAddress, SPL_MINTS } from "./solana.mjs";
 import { requestSignal, rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
 import {
   TOKENS,
@@ -434,8 +435,45 @@ export function extractWalletParamsFromQuery(rawq) {
 // walletBalance
 // ---------------------------------------------------------------------------
 
-export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
-  const chain = normalizeGasChain(chainRaw);
+function solanaChainKey(raw) {
+  const key = String(raw || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+  return key === "solana" || key === "sol" || key === "solana mainnet" || key === "solana mainnet beta";
+}
+
+export async function walletBalance(addressRaw, chainRaw, tokenRaw = null, opts = {}) {
+  const rawAddrInput = String(addressRaw ?? "").trim();
+  const tokInput = String(tokenRaw ?? "").trim();
+
+  // Solana is served natively (0.3.5) — but only for well-formed base58
+  // subjects: a 0x EVM address or non-base58 text on solana is malformed
+  // input, an error, never a guess.
+  if (solanaChainKey(chainRaw)) {
+    if (/^0x[0-9a-fA-F]{40}$/.test(rawAddrInput) || rawAddrInput.toLowerCase().endsWith(".eth")) {
+      throw Object.assign(new Error(`'${rawAddrInput}' is not a Solana address (base58, 32-44 chars)`), { http: 400 });
+    }
+    if (!isSolanaAddress(rawAddrInput)) {
+      throw Object.assign(new Error(`malformed Solana address '${rawAddrInput}': expected base58, 32-44 chars`), { http: 400 });
+    }
+    const sym = tokInput.toUpperCase();
+    if (sym === "" || sym === "SOL" || sym === "NATIVE") return solanaNativeBalance(rawAddrInput);
+    if (SPL_MINTS[sym]) return solanaSplBalance(rawAddrInput, sym);
+    return solanaTokenDecline(rawAddrInput, tokInput);
+  }
+
+  let chain;
+  try {
+    chain = normalizeGasChain(chainRaw);
+  } catch {
+    return decline({
+      answer: `Wallet balance on chain '${String(chainRaw).trim()}' is not served: this deployment verifies EVM chains directly plus Solana (native SOL, USDC, USDT). No balance is returned rather than guessing.`,
+      address: rawAddrInput || null,
+      chain: String(chainRaw ?? "").trim().toLowerCase() || null,
+      balance: null,
+      balance_exact: null,
+      token_symbol: tokInput || null,
+      as_of: new Date().toISOString(),
+    });
+  }
   const meta = CHAIN_META[chain];
   const endpoints = GAS_CHAINS[chain];
 
@@ -500,7 +538,8 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
     const exact = formatExactDecimal(raw, 18);
     const blkNote = blockPinned && blockNumber != null ? ` at block ${blockNumber}` : "";
     const unpinnedNote = blockPinned ? "" : " (unpinned latest block)";
-    const answer = `Balance of ${who} on ${meta.label}: ${str} ${meta.native}${blkNote}${unpinnedNote}.`;
+    const inferNote = opts.chainInferred ? ` (${opts.chainBasis || "no chain named; defaulted to ethereum"})` : "";
+    const answer = `Balance of ${who} on ${meta.label}: ${str} ${meta.native}${blkNote}${unpinnedNote}${inferNote}.`;
     return {
       answer,
       address,
@@ -524,6 +563,8 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
       evidence_sha256: evidenceHash({ chain, address, blockTag: usedTag, balanceHex: balRes.result, blockPinned }),
       verdict: blockPinned ? "verified" : "unpinned_latest",
       confidence: blockPinned ? 1.0 : 0.9,
+      chain_inferred: Boolean(opts.chainInferred),
+      chain_basis: opts.chainInferred ? opts.chainBasis || "no chain named; defaulted to ethereum" : null,
       reason: `Direct eth_getBalance ${blockPinned ? `pinned to block ${blockNumber}` : "at latest block (pinned read unavailable)"} on ${chain}; native ${meta.native} has 18 decimals.`,
     };
   }
@@ -535,10 +576,15 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
   } else {
     const hit = resolveTokenStatic(tok, chain) || (await resolveTokenDynamic(tok, chain));
     if (!hit) {
-      throw Object.assign(
-        new Error(`unknown token '${tokenRaw}' on ${chain}; pass a 0x contract address, symbol, or name`),
-        { http: 400 }
-      );
+      return decline({
+        answer: `Token '${tok}' on ${chain} could not be verified in the static registry or dynamic indexer search, so no balance is returned rather than guessing. Pass a 0x contract address for unlisted tokens.`,
+        address: rawAddrInput || null,
+        chain,
+        balance: null,
+        balance_exact: null,
+        token_symbol: tok,
+        as_of: new Date().toISOString(),
+      });
     }
     tokenAddress = hit.address;
     tokenSymbol = hit.symbol;
@@ -608,7 +654,8 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
   const label = symbol ? `${symbol} (${tokenAddress})` : `token ${tokenAddress}`;
   const blkNote = blockPinned && blockNumber != null ? ` at block ${blockNumber}` : "";
   const unpinnedNote = blockPinned ? "" : " (unpinned latest block)";
-  const answer = `Balance of ${who} in ${label} on ${meta.label}: ${str} ${symbol || "tokens"}${blkNote}${unpinnedNote}.`;
+  const inferNote2 = opts.chainInferred ? ` (${opts.chainBasis || "no chain named; defaulted to ethereum"})` : "";
+  const answer = `Balance of ${who} in ${label} on ${meta.label}: ${str} ${symbol || "tokens"}${blkNote}${unpinnedNote}${inferNote2}.`;
   const callsNote = `balanceOf/decimals${symbolOnChain ? "/symbol" : ""}`;
   return {
     answer,
@@ -633,6 +680,8 @@ export async function walletBalance(addressRaw, chainRaw, tokenRaw = null) {
     evidence_sha256: evidenceHash({ chain, address, tokenAddress, blockTag: usedTag, balanceHex: balRes.result, decimals: dec, blockPinned }),
     verdict: blockPinned ? "verified" : "unpinned_latest",
     confidence: blockPinned ? 1.0 : 0.9,
+    chain_inferred: Boolean(opts.chainInferred),
+    chain_basis: opts.chainInferred ? opts.chainBasis || "no chain named; defaulted to ethereum" : null,
     reason: `Direct on-chain eth_call ${callsNote} ${blockPinned ? `pinned to block ${blockNumber}` : "at latest block (pinned read unavailable)"} on ${chain}; BigInt scaling.`,
   };
 }

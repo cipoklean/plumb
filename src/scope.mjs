@@ -42,3 +42,14 @@ export function assertNoMalformedAddresses(text) {
     );
   }
 }
+
+/**
+ * Honest decline (0.3.5): a well-formed question this deployment cannot
+ * express or serve — non-EVM gas, unknown token/protocol/chain, cross-chain
+ * aggregate asks. HTTP 200 with signal_status "ok" but status/verdict
+ * "not_served", confidence 0 and every scored numeric field explicitly null.
+ * Never a fabricated or substituted number.
+ */
+export function decline(fields) {
+  return { status: "not_served", verdict: "not_served", confidence: 0, ...fields };
+}

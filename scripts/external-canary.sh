@@ -87,8 +87,12 @@ expect_ok "tvl (aave ethereum, verified, chain matches)" \
   "$PLUMB_URL/v1/tvl?protocol=aave&chain=ethereum" \
   ".signal_status==\"ok\" and (.tvl_usd|type==\"number\") and .tvl_usd>0 and .tvl_usd<=1e13 and .tvl_usd==.chain_tvl_usd and (.chain|ascii_downcase)==\"ethereum\" and .verdict==\"verified\" and $FRESH"
 
-expect_err "error refusal (unsupported chain)" \
-  "$PLUMB_URL/v1/gas-price?chain=bitcoin"
+expect_ok "bitcoin honest decline (not_served, null gwei)" \
+  "$PLUMB_URL/v1/gas-price?chain=bitcoin" \
+  '.signal_status=="ok" and .status=="not_served" and .gas_price_gwei==null and (.answer|test("sat/vB"))'
+
+expect_err "error refusal (conflicting chain aliases)" \
+  "$PLUMB_URL/v1/gas-price?chain=base&network=ethereum"
 
 # --- plumbline-edgar ---------------------------------------------------------
 expect_ok "edgar /health" \

@@ -1,7 +1,7 @@
 {
   "name": "plumb",
-  "version": "0.3.4",
-  "description": "Plumbline — verified-correct Telegraph miner. Chain-verification intelligence read straight from ground truth with SHA-256 evidence hashes.",
+  "version": "0.3.5",
+  "description": "Plumbline \u2014 verified-correct Telegraph miner. Chain-verification intelligence read straight from ground truth with SHA-256 evidence hashes.",
   "type": "module",
   "engines": {
     "node": ">=20"

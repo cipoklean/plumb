@@ -9,7 +9,7 @@
 //    naming the exact source URL and timestamp in every answer.
 
 import { requestSignal, rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
-import { oneScope, assertNoMalformedAddresses } from "./scope.mjs";
+import { oneScope, assertNoMalformedAddresses, decline } from "./scope.mjs";
 
 export const RPCS = {
   ethereum: ["https://ethereum-rpc.publicnode.com", "https://rpc.mevblocker.io", "https://eth.drpc.org"],
@@ -314,8 +314,9 @@ export function parseTokenRequest(tokenRaw, chainRaw) {
   const paramChain = chainRaw != null && String(chainRaw).trim() !== "" ? String(chainRaw).trim() : null;
 
   // This endpoint verifies one explicit (chain, contract) pair at a time; it
-  // must never silently sum bridged or multi-chain supplies.
-  assertSingleChainScope(raw);
+  // never sums bridged or multi-chain supplies. An aggregate ask is marked
+  // for an honest decline downstream rather than silently scoped.
+  const aggregate = AGGREGATE_SCOPE_RE.test(raw) || (paramChain != null && AGGREGATE_SCOPE_RE.test(paramChain));
 
   // H-03: malformed 0x tokens are rejected BEFORE extraction — never silently
   // truncated into a different contract address.
@@ -372,17 +373,17 @@ export function parseTokenRequest(tokenRaw, chainRaw) {
   // Extract 0x address if present anywhere in the string
   const addrMatch = raw.match(/0x[0-9a-fA-F]{40}/);
   if (addrMatch) {
-    return { tokenInput: addrMatch[0], chain: network, chainGiven };
+    return { tokenInput: addrMatch[0], chain: network, chainGiven, aggregate };
   }
 
   // Strip surrounding noise like "$USDC", "(USDC)", "token", punctuation
   const parenSym = raw.match(/\(([A-Za-z0-9.]{2,12})\)/);
   if (parenSym) {
     const sym = parenSym[1].toUpperCase();
-    if (TOKENS[network]?.[sym]) return { tokenInput: sym, chain: network, chainGiven };
+    if (TOKENS[network]?.[sym]) return { tokenInput: sym, chain: network, chainGiven, aggregate };
   }
   const cleaned = raw.replace(/^\$/, "").replace(/[?!.,]+$/, "").trim();
-  return { tokenInput: cleaned, chain: network, chainGiven };
+  return { tokenInput: cleaned, chain: network, chainGiven, aggregate };
 }
 
 export function parseTokenAndChain(tokenRaw, chainRaw) {
@@ -424,19 +425,20 @@ export async function resolveTokenDynamic(tokenInput, chain) {
         const exact = items.filter(
           (x) => (x.symbol || "").toLowerCase() === qLow || (x.name || "").toLowerCase() === qLow
         );
-        exact.sort((a, b) => Number(b.holders_count ?? b.holders ?? 0) - Number(a.holders_count ?? a.holders ?? 0));
-        // Two or more exact matches with comparable holder counts are
-        // different tokens sharing a symbol/name — refuse to guess.
-        if (exact.length > 1) {
-          const h1 = Number(exact[0].holders_count ?? exact[0].holders ?? 0);
-          const h2 = Number(exact[1].holders_count ?? exact[1].holders ?? 0);
-          if (h2 >= h1 * 0.2) return null;
-        }
+        // Best candidate wins by circulating market cap, then holder count —
+        // a canonical token with real economic evidence beats same-symbol
+        // dust instead of producing a refusal.
+        exact.sort((a, b) =>
+          Number(b.circulating_market_cap ?? 0) - Number(a.circulating_market_cap ?? 0) ||
+          Number(b.holders_count ?? b.holders ?? 0) - Number(a.holders_count ?? a.holders ?? 0)
+        );
         if (exact[0]) {
           return {
             address: exact[0].address_hash || exact[0].address,
             symbol: exact[0].symbol || null,
             name: exact[0].name || null,
+            holders_count: Number(exact[0].holders_count ?? exact[0].holders ?? 0) || 0,
+            circulating_market_cap: Number(exact[0].circulating_market_cap ?? 0) || 0,
           };
         }
       }
@@ -503,7 +505,8 @@ async function chainsWithToken(address) {
 }
 
 async function resolveToken(tokenRaw, chainRaw) {
-  const { tokenInput, chain, chainGiven } = parseTokenRequest(tokenRaw, chainRaw);
+  const { tokenInput, chain, chainGiven, aggregate } = parseTokenRequest(tokenRaw, chainRaw);
+  if (aggregate) return { aggregate: true, tokenInput, chain, chainGiven };
   if (/^0x[0-9a-fA-F]{40}$/.test(tokenInput) && !chainGiven) {
     const { present, unknown } = await chainsWithToken(tokenInput);
     const list = present.map((f) => `${f.chain}${f.symbol ? ` (${f.symbol})` : ""}`).join(", ");
@@ -525,29 +528,103 @@ async function resolveToken(tokenRaw, chainRaw) {
     }
     throw Object.assign(new Error(`no ERC-20 contract at ${tokenInput} on any supported chain (${Object.keys(RPCS).join(", ")})`), { http: 400 });
   }
-  // H-03: a symbol that exists on several chains with NO explicit scope is a
-  // guess, not an answer — require the caller to name the chain. Symbols
-  // unique to one chain keep resolving unscoped.
+  // 0.3.5 unscoped default: no chain named is no longer a refusal. Static
+  // registry order decides — Ethereum first, then the canonical home chain
+  // in priority order — and a static home always beats a dynamic hit.
   if (!chainGiven && !/^0x[0-9a-fA-F]{40}$/.test(tokenInput)) {
-    const upper = String(tokenInput).trim().toUpperCase().replace(/^\$/, "");
-    const homes = Object.keys(TOKENS).filter((c) => TOKENS[c]?.[upper]);
-    if (homes.length > 1) {
-      throw Object.assign(
-        new Error(`token '${tokenInput}' exists on multiple chains (${homes.join(", ")}); name the chain explicitly (e.g. '${upper} on ${homes[0]}')`),
-        { http: 400 }
-      );
-    }
+    const staticHit = resolveTokenUnscopedStatic(tokenInput);
+    if (staticHit) return { ...staticHit, chainInferred: true };
+    const dynHit = await resolveTokenAcrossChains(tokenInput);
+    if (dynHit) return { ...dynHit, chainInferred: true };
+    return null; // unknown token — callers answer with an honest decline
   }
   const hit = resolveTokenStatic(tokenInput, chain) || (await resolveTokenDynamic(tokenInput, chain));
-  if (!hit) {
-    const known = Object.keys(TOKENS[chain] || {});
-    const err = new Error(
-      `unknown token '${tokenInput}' on ${chain}; pass a 0x contract address or known symbol (${known.join(", ")})`
-    );
-    err.http = 400;
-    throw err;
+  if (!hit) return null; // honest decline downstream
+  return { ...hit, chain, chainInferred: false };
+}
+
+// Priority order for the unscoped static default: Ethereum first, then the
+// canonical home chains in deployment-significance order.
+export const UNSCOPED_CHAIN_PRIORITY = [
+  "ethereum", "base", "arbitrum", "optimism", "polygon", "bsc", "avalanche",
+];
+
+/**
+ * Resolve a bare symbol/name against the static registry without a chain:
+ * ethereum first, then the priority order. Returns null when unlisted.
+ */
+export function resolveTokenUnscopedStatic(tokenInput) {
+  const t = String(tokenInput || "").trim();
+  if (!t) return null;
+  const upper = t.toUpperCase().replace(/^\$/, "");
+  const mapped = NAME_TO_SYMBOL[t.toLowerCase()] || null;
+  const symbols = [...new Set([upper, mapped].filter(Boolean))];
+  // Word scan inside longer labels ("Tether USD USDT") as a last resort.
+  for (const word of t.split(/[\s(),/-]+/)) {
+    const w = word.toUpperCase().replace(/^\$/, "");
+    if (w && !symbols.includes(w)) symbols.push(w);
   }
-  return { ...hit, chain };
+  for (const chain of [...UNSCOPED_CHAIN_PRIORITY, ...Object.keys(TOKENS).filter((c) => !UNSCOPED_CHAIN_PRIORITY.includes(c))]) {
+    for (const sym of symbols) {
+      if (TOKENS[chain]?.[sym]) {
+        return {
+          address: TOKENS[chain][sym],
+          symbol: sym,
+          chain,
+          chainBasis: chain === "ethereum"
+            ? "no chain named; canonical Ethereum mainnet contract"
+            : `no chain named; ${chain} is the token's canonical home chain`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Dynamic unscoped resolution: search ethereum, base, arbitrum, optimism and
+ * polygon in parallel, keep candidates whose symbol OR name equals the query
+ * case-insensitively, and pick the largest circulating market cap, else the
+ * largest holder count.
+ */
+export async function resolveTokenAcrossChains(tokenInput) {
+  const query = String(tokenInput || "").trim().toLowerCase();
+  if (!query) return null;
+  const chains = ["ethereum", "base", "arbitrum", "optimism", "polygon"];
+  const hits = await Promise.all(
+    chains.map(async (chain) => {
+      try {
+        const h = await resolveTokenDynamic(tokenInput, chain);
+        if (!h) return null;
+        const symMatch = (h.symbol || "").toLowerCase() === query;
+        const nameMatch = (h.name || "").toLowerCase() === query;
+        if (!symMatch && !nameMatch) return null;
+        return { ...h, chain };
+      } catch {
+        return null;
+      }
+    })
+  );
+  // Positive economic evidence is required, and a dynamic pick needs real
+  // holder distribution: a token with only a handful of holders carries a
+  // paper market cap from a thin pool at best, and exact-name copycat
+  // clusters are a standard scam pattern — answering as if it were the
+  // canonical asset would be a guess. (Static-registry entries are curated
+  // and need no such floor.)
+  const MIN_DYNAMIC_HOLDERS = 50;
+  const candidates = hits.filter(
+    (h) => h && ((h.circulating_market_cap || 0) > 0 || (h.holders_count || 0) > 0) && (h.holders_count || 0) >= MIN_DYNAMIC_HOLDERS
+  );
+  if (!candidates.length) return null;
+  candidates.sort((a, b) =>
+    (b.circulating_market_cap || 0) - (a.circulating_market_cap || 0) ||
+    (b.holders_count || 0) - (a.holders_count || 0)
+  );
+  const best = candidates[0];
+  return {
+    ...best,
+    chainBasis: `no chain named; largest verified match by circulating market cap / holders across ethereum, base, arbitrum, optimism, polygon`,
+  };
 }
 
 /**
@@ -577,8 +654,33 @@ export function formatExactDecimal(rawBigInt, decimals) {
   return (neg ? "-" : "") + whole.toString() + (frac ? `.${frac}` : "");
 }
 
+function tokenDeclineAnswers(tokenRaw, chainRaw, kind, tokenInput) {
+  const asOf = new Date().toISOString();
+  if (kind === "aggregate") {
+    return decline({
+      answer: `'${String(tokenRaw).trim()}' asks for a cross-chain aggregate supply. This endpoint verifies one explicit chain contract at a time and never sums bridged or multi-chain supplies, so no total supply is returned; ask for a specific chain instead (e.g. 'USDC on ethereum').`,
+      token: tokenInput ?? String(tokenRaw ?? "").trim() ?? null,
+      chain: null,
+      total_supply: null,
+      total_supply_exact: null,
+      as_of: asOf,
+    });
+  }
+  return decline({
+    answer: `Token '${String(tokenRaw).trim()}'${chainRaw ? ` on ${chainRaw}` : ""} could not be verified: it matches no ERC-20 contract in the static registry or dynamic indexer search${chainRaw ? " on that chain" : " on ethereum, base, arbitrum, optimism or polygon"}. No total supply is returned rather than guessing.`,
+    token: tokenInput ?? null,
+    chain: chainRaw ? String(chainRaw).toLowerCase() : null,
+    total_supply: null,
+    total_supply_exact: null,
+    as_of: asOf,
+  });
+}
+
 export async function tokenSupply(tokenRaw, chainRaw) {
-  const { address, symbol: resolvedSym, chain, chainInferred } = await resolveToken(tokenRaw, chainRaw);
+  const resolved = await resolveToken(tokenRaw, chainRaw);
+  if (resolved?.aggregate) return tokenDeclineAnswers(tokenRaw, chainRaw, "aggregate", resolved.tokenInput);
+  if (!resolved) return tokenDeclineAnswers(tokenRaw, chainRaw, "unknown", null);
+  const { address, symbol: resolvedSym, chain, chainInferred, chainBasis } = resolved;
   const endpoints = RPCS[chain];
 
   const SUPPLY_DATA = "0x18160ddd"; // totalSupply()
@@ -664,7 +766,8 @@ export async function tokenSupply(tokenRaw, chainRaw) {
       { http: 502 }
     );
   }
-  const answer = `Total supply of ${label} on ${chain}: ${supplyStr} ${symbol || "tokens"}${blkNote}${unpinnedNote}.`;
+  const inferNote = chainInferred ? ` (${chainBasis || "no chain named; chain inferred"})` : "";
+  const answer = `Total supply of ${label} on ${chain}: ${supplyStr} ${symbol || "tokens"}${blkNote}${unpinnedNote}${inferNote}.`;
   const pinnedNote = blockPinned ? `block-pinned at ${usedTag}` : "latest-block fallback (pinned block unavailable on all endpoints)";
   const reason = `Direct on-chain eth_call totalSupply() on ${chain} (${dec} decimals, BigInt scaling, ${pinnedNote}; ${chain} contract only${chainInferred ? `, inferred as the sole supported chain for ${address}` : ""}).`;
 
@@ -685,6 +788,8 @@ export async function tokenSupply(tokenRaw, chainRaw) {
     evidence_sha256: evidenceHash({ chain, address, blockNumber, blockTag: usedTag, totalSupplyHex: supRes.result, decimals: dec, blockPinned }),
     verdict: blockPinned ? "verified" : "unpinned_latest",
     confidence: blockPinned ? 1.0 : 0.9,
+    chain_inferred: Boolean(chainInferred),
+    chain_basis: chainInferred ? chainBasis || "no chain named; chain inferred" : null,
     reason,
   };
 }
@@ -837,7 +942,20 @@ async function fetchEthplorerHolders(chain, address) {
 }
 
 export async function tokenHolders(tokenRaw, chainRaw) {
-  const { address, symbol: resolvedSym, name: resolvedName, chain } = await resolveToken(tokenRaw, chainRaw);
+  const resolved = await resolveToken(tokenRaw, chainRaw);
+  if (resolved?.aggregate) {
+    return decline({
+      answer: `'${String(tokenRaw).trim()}' asks for a cross-chain aggregate; holder counts are verified per explicit chain contract, never summed. Ask for a specific chain.`,
+      token: null, chain: null, holders_count: null, as_of: new Date().toISOString(),
+    });
+  }
+  if (!resolved) {
+    return decline({
+      answer: `Token '${String(tokenRaw).trim()}' could not be verified in the static registry or dynamic indexer search. No holder count is returned rather than guessing.`,
+      token: null, chain: null, holders_count: null, as_of: new Date().toISOString(),
+    });
+  }
+  const { address, symbol: resolvedSym, name: resolvedName, chain } = resolved;
 
   const hit =
     (await fetchBlockscoutHolders(chain, address)) ||

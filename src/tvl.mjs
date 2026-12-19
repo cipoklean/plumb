@@ -8,7 +8,7 @@
 //     "Aave V3" returns that deployment only.
 
 import { requestSignal, evidenceHash, USER_AGENT, RpcError } from "./rpc.mjs";
-import { assertNoMalformedAddresses } from "./scope.mjs";
+import { assertNoMalformedAddresses, decline } from "./scope.mjs";
 
 const LLAMA_CHAINS_URL = "https://api.llama.fi/v2/chains";
 const LLAMA_PROTOCOLS_URL = "https://api.llama.fi/protocols";
@@ -337,6 +337,7 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
   }
   return {
     answer,
+    requested: tokenAddress,
     protocol_or_chain: tokenAddress,
     tvl_usd: scopedUsd,
     global_tvl_usd: globalEmpty ? null : globalUsd,
@@ -350,6 +351,136 @@ async function tokenPoolTvl(tokenAddress, chain, asOf) {
     verdict: chainNoPools ? "chain_no_pools_found" : noPools ? "no_pools_found" : "verified",
     confidence: emptyScope ? 0.6 : 0.95,
     reason: `Summed finite positive liquidity.usd across ${deduped.length} deduplicated DEX pool(s) from ${sources}${chainCanon ? `, filtered to chain '${chain}'` : ""}; ${providersSucceeded} upstream provider(s) responded.`,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Case A2 — DEX pool questions (0.3.5)
+// Grammar: "<dex> <A>/<B> [<fee>%] [pool|pair|LP] [on <chain>]" (also A-B).
+// Resolved through GeckoTerminal pool search; tvl_usd is reserve_in_usd and
+// the verdict is "verified" only when dex and pair match exactly.
+// ---------------------------------------------------------------------------
+
+const POOL_PAIR_RE = /\b([A-Za-z0-9][A-Za-z0-9._-]{0,15})\s*[/]\s*([A-Za-z0-9][A-Za-z0-9._-]{0,15})\b/;
+const POOL_DASH_RE = /\b([A-Za-z0-9][A-Za-z0-9._]{0,15})-([A-Za-z0-9][A-Za-z0-9._]{0,15})\b/;
+const POOL_FILLER_RE = /\b(pool|pools|pair|lp|tvl|liquidity|depth|the|of|for|on|in|dex|price)\b/gi;
+
+export function parsePoolQuery(query) {
+  const text = String(query || "").trim();
+  if (!text) return null;
+  const feeMatch = text.match(/(\d+(?:\.\d+)?)\s*%/);
+  const fee = feeMatch ? Number(feeMatch[1]) : null;
+  let pairMatch = text.match(POOL_PAIR_RE);
+  if (!pairMatch) pairMatch = text.match(POOL_DASH_RE);
+  if (!pairMatch) return null;
+  const a = pairMatch[1].toUpperCase();
+  const b = pairMatch[2].toUpperCase();
+  if (a === b) return null;
+  // The dex word is what precedes the pair once filler/fee text is removed.
+  const before = text.slice(0, pairMatch.index).replace(POOL_FILLER_RE, " ").replace(/\s+/g, " ").trim();
+  const after = text.slice(pairMatch.index + pairMatch[0].length).replace(/(\d+(?:\.\d+)?)\s*%/, " ").replace(POOL_FILLER_RE, " ").replace(/\s+/g, " ").trim();
+  const dex = before || null;
+  if (!dex) return null; // a pair with no dex word is not a pool grammar question
+  return { dex: dex.toLowerCase(), a, b, fee, leftover: after || null };
+}
+
+function geckoNetForChain(chainCanonName) {
+  return chainCanonName ? GECKO_NET_FOR_TVL[chainCanonName] || chainCanonName : null;
+}
+
+async function poolTvl(pool, chain, asOf, rawAsked) {
+  const chainCanon = chain ? canonChain(chain) : null;
+  const net = geckoNetForChain(chainCanon);
+  const url = `https://api.geckoterminal.com/api/v2/search/pools?query=${encodeURIComponent(`${pool.a} ${pool.b}`)}${net ? `&network=${encodeURIComponent(net)}` : ""}`;
+  let data;
+  try {
+    ({ data } = await cachedJson(url, { timeoutMs: 15000 }));
+  } catch (e) {
+    throw unavailable(`GeckoTerminal pool search unavailable for ${pool.a}/${pool.b}: ${e.message}`);
+  }
+  const rows = Array.isArray(data?.data) ? data.data : [];
+  const wantSet = [pool.a, pool.b].sort().join("/");
+  const candidates = [];
+  for (const p of rows) {
+    const attrs = p?.attributes || {};
+    const dexId = (p?.relationships?.dex?.data?.id || "").toLowerCase();
+    if (!dexId) continue;
+    // The dex id must match the asked dex word ("orca" matches id "orca").
+    if (!(dexId === pool.dex || dexId.includes(pool.dex) || pool.dex.includes(dexId))) continue;
+    const nameParts = String(attrs.name || "").split("/").map((s) => s.trim().toUpperCase().replace(/\s*(\d+(\.\d+)?%?)$/,"").trim());
+    const pairSet = [nameParts[0] || "", nameParts[1] || ""].sort().join("/");
+    if (pairSet !== wantSet) continue;
+    if (!validAmount(attrs.reserve_in_usd)) continue;
+    candidates.push({
+      address: attrs.address || "",
+      name: attrs.name || "",
+      reserve: Number(attrs.reserve_in_usd),
+      dexId,
+      network: String(p?.id || "").split("_")[0] || chainCanon || null,
+    });
+  }
+  if (!candidates.length) {
+    return decline({
+      answer: `No ${pool.dex} pool for exactly ${pool.a}/${pool.b}${chainCanon ? ` on ${chainCanon}` : ""} could be verified on GeckoTerminal — no liquidity figure is returned rather than guessing.`,
+      requested: rawAsked,
+      protocol_or_chain: `${pool.dex} ${pool.a}/${pool.b} pool${chainCanon ? ` (${chainCanon})` : ""}`,
+      tvl_usd: null,
+      pool_address: null,
+      as_of: asOf,
+      source: url,
+    });
+  }
+  // Fee tiers: require the asked fee only when candidate names carry tiers;
+  // otherwise take the largest reserve and disclose that the tier could not
+  // be verified from the source.
+  let feeNote = "";
+  let pool2 = candidates;
+  const namesHaveTiers = candidates.some((c) => /\d+(\.\d+)?\s*%/.test(c.name));
+  if (pool.fee != null && namesHaveTiers) {
+    const tiered = candidates.filter((c) => c.name.includes(`${pool.fee}%`));
+    if (tiered.length) {
+      pool2 = tiered;
+    } else {
+      return decline({
+        answer: `${pool.dex} ${pool.a}/${pool.b} pools exist but none carries the asked ${pool.fee}% fee tier in the source data — no liquidity figure is returned rather than attributing another tier.`,
+        requested: rawAsked,
+        protocol_or_chain: `${pool.dex} ${pool.a}/${pool.b} pool${chainCanon ? ` (${chainCanon})` : ""}`,
+        tvl_usd: null,
+        pool_address: null,
+        as_of: asOf,
+        source: url,
+      });
+    }
+  } else if (pool.fee != null) {
+    feeNote = ` The asked ${pool.fee}% fee tier could not be verified from the source — GeckoTerminal does not carry fee tiers in these pool names; the largest matching ${pool.dex} ${pool.a}/${pool.b} pool by reserve is reported.`;
+  }
+  pool2.sort((x, y) => y.reserve - x.reserve);
+  const best = pool2[0];
+  const reserve = round2(best.reserve);
+  if (!validTvl(reserve)) {
+    throw unavailable(`pool reserve ${reserve} for ${pool.a}/${pool.b} is outside the canonical range [0, 1e13]`);
+  }
+  const label = `${pool.dex.charAt(0).toUpperCase() + pool.dex.slice(1)} ${pool.a}/${pool.b} pool (${best.network || chainCanon || "unknown chain"})`;
+  const answer = `${label} at ${best.address} holds $${reserve.toLocaleString("en-US")} in reserves (GeckoTerminal reserve_in_usd).${feeNote}`;
+  return {
+    answer,
+    requested: rawAsked,
+    protocol_or_chain: label,
+    tvl_usd: reserve,
+    global_tvl_usd: reserve,
+    chain_tvl_usd: reserve,
+    pool_address: best.address,
+    pool_name: best.name,
+    dex: best.dexId,
+    network: best.network,
+    fee_tier_verified: pool.fee != null ? !feeNote : null,
+    as_of: asOf,
+    source: url,
+    cache_age_sec: 0,
+    evidence_sha256: evidenceHash({ pool: best.address, dex: best.dexId, reserve, pair: wantSet }),
+    verdict: "verified",
+    confidence: feeNote ? 0.85 : 0.95,
+    reason: `GeckoTerminal search/pools for '${pool.a} ${pool.b}'${net ? ` on network ${net}` : ""}; dex id '${best.dexId}' matched '${pool.dex}' and the pair matched exactly ${wantSet}; largest reserve across ${pool2.length} matching pool(s) reported.`,
   };
 }
 
@@ -382,6 +513,7 @@ async function chainTvl(query, asOf) {
   const answer = `${entry.name} has $${tvl.toLocaleString("en-US")} in DeFi TVL (DefiLlama chain listing).`;
   return {
     answer,
+    requested: query,
     protocol_or_chain: entry.name,
     tvl_usd: tvl,
     global_tvl_usd: tvl,
@@ -483,7 +615,7 @@ export function resolveProtocolSlug(query, list) {
   throw err;
 }
 
-async function protocolTvl(query, chain, asOf) {
+async function protocolTvl(query, chain, asOf, rawAsked = null) {
   const { data: protocols, cacheAgeSec: listAge } = await cachedJson(LLAMA_PROTOCOLS_URL, { timeoutMs: 25000 });
   const list = Array.isArray(protocols) ? protocols : [];
   const { targetSlug, isParentProtocol } = resolveProtocolSlug(query, list);
@@ -509,6 +641,10 @@ async function protocolTvl(query, chain, asOf) {
   }
   const globalRounded = round2(globalTvlUsd);
 
+  const canonNameEarly = data?.name || targetSlug;
+  const echoNameEarly = rawAsked && rawAsked.trim().toLowerCase() !== canonNameEarly.toLowerCase()
+    ? `${rawAsked.trim()} (listed on DefiLlama as ${canonNameEarly})`
+    : canonNameEarly;
   const chainCanon = chain ? canonChain(chain) : null;
   let chainTvlUsd = null;
   let matchedChain = null;
@@ -527,7 +663,7 @@ async function protocolTvl(query, chain, asOf) {
         );
       }
       chainTvlUsd = round2(Number(cleanChainTvls[matchedChain]));
-      answer = `${data?.name || targetSlug} TVL on ${matchedChain} is $${chainTvlUsd.toLocaleString("en-US")} (global ${data?.name || targetSlug} TVL across all chains: $${globalRounded.toLocaleString("en-US")}) (DefiLlama).`;
+      answer = `${echoNameEarly} TVL on ${matchedChain} is $${chainTvlUsd.toLocaleString("en-US")} (global ${canonNameEarly} TVL across all chains: $${globalRounded.toLocaleString("en-US")}) (DefiLlama).`;
     } else {
       // No listing for this chain is not proof of zero deployment — the scope
       // is unknown, so the scored fields stay null rather than claiming a
@@ -535,11 +671,11 @@ async function protocolTvl(query, chain, asOf) {
       chainTvlUsd = null;
       verdict = "chain_not_listed";
       confidence = 0.7;
-      answer = `no DefiLlama TVL entry found for ${data?.name || targetSlug} on '${chain}' (global ${data?.name || targetSlug} TVL: $${globalRounded.toLocaleString("en-US")}).`;
+      answer = `no DefiLlama TVL entry found for ${echoNameEarly} on '${chain}' (global ${canonNameEarly} TVL: $${globalRounded.toLocaleString("en-US")}).`;
     }
   } else {
     const parentNote = isParentProtocol ? " (combined parent protocol across versions)" : "";
-    answer = `${data?.name || targetSlug} has $${globalRounded.toLocaleString("en-US")} total DeFi TVL${parentNote} (DefiLlama).`;
+    answer = `${echoNameEarly} has $${globalRounded.toLocaleString("en-US")} total DeFi TVL${parentNote} (DefiLlama).`;
   }
 
   const chainTvls = Object.entries(cleanChainTvls)
@@ -551,6 +687,7 @@ async function protocolTvl(query, chain, asOf) {
   const reason = `DefiLlama ${url}${isParentProtocol ? " parent aggregate" : ""}${chainCanon ? `; chain filter '${chain}'${matchedChain ? ` matched '${matchedChain}'` : " matched no deployment"}` : ""}; lists cached up to 60s.`;
   return {
     answer,
+    requested: rawAsked || query,
     protocol_or_chain: name,
     slug: targetSlug,
     is_parent_protocol: isParentProtocol,
@@ -576,9 +713,14 @@ async function protocolTvl(query, chain, asOf) {
 export async function tvlLookup(protocolRaw, chainRaw = null) {
   const { query, tokenAddress, chain } = parseTvlQuery(protocolRaw, chainRaw);
   const asOf = new Date().toISOString();
+  const rawAsked = String(protocolRaw ?? "").trim() || query;
 
   // Case A — a 0x contract address means DEX pool liquidity for that token.
   if (tokenAddress) return tokenPoolTvl(tokenAddress, chain, asOf);
+
+  // Case A2 — "<dex> <A>/<B> [fee%] pool" grammar resolved on GeckoTerminal.
+  const pool = parsePoolQuery(query);
+  if (pool) return poolTvl(pool, chain, asOf, rawAsked);
 
   // Case B — a bare chain name with no protocol and no chain filter.
   if (!chain && query) {
@@ -592,5 +734,22 @@ export async function tvlLookup(protocolRaw, chainRaw = null) {
     err.http = 400;
     throw err;
   }
-  return protocolTvl(query, chain, asOf);
+  try {
+    return await protocolTvl(query, chain, asOf, rawAsked);
+  } catch (e) {
+    // Unknown protocols/chains are honest declines, never fabricated zeros —
+    // upstream outages (502/unavailable) and bad input stay errors.
+    if (e?.http === 404) {
+      return decline({
+        answer: `'${rawAsked}' is not a DeFi protocol or chain listed on DefiLlama, so no TVL figure is returned rather than guessing.`,
+        requested: rawAsked,
+        protocol_or_chain: rawAsked,
+        tvl_usd: null,
+        global_tvl_usd: null,
+        chain_tvl_usd: null,
+        as_of: asOf,
+      });
+    }
+    throw e;
+  }
 }

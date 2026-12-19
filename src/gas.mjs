@@ -3,6 +3,8 @@
 // with HTML error pages and still bills the caller.
 
 import { requestSignal, rpcQuorum, rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
+import { decline } from "./scope.mjs";
+import { SOLANA_RPCS } from "./solana.mjs";
 
 export const GAS_CHAINS = {
   ethereum: ["https://ethereum-rpc.publicnode.com", "https://rpc.mevblocker.io", "https://eth.drpc.org"],
@@ -21,6 +23,30 @@ export const GAS_CHAINS = {
   sonic: ["https://sonic-rpc.publicnode.com", "https://rpc.soniclabs.com"],
   sepolia: ["https://ethereum-sepolia-rpc.publicnode.com"],
   "base-sepolia": ["https://base-sepolia-rpc.publicnode.com"],
+  // 0.3.5 additions — every endpoint below verified live (chainid.network
+  // chain id match + positive eth_gasPrice read twice) on 2026-12-19.
+  sei: ["https://evm-rpc.sei-apis.com"],
+  mode: ["https://mainnet.mode.network", "https://mode.drpc.org"],
+  unichain: ["https://mainnet.unichain.org", "https://unichain-rpc.publicnode.com"],
+  berachain: ["https://rpc.berachain.com", "https://berachain-rpc.publicnode.com"],
+  hyperevm: ["https://rpc.hyperliquid.xyz/evm", "https://hyperliquid-json-rpc.stakely.io"],
+  monad: ["https://rpc.monad.xyz"],
+  fantom: ["https://fantom.drpc.org"],
+  cronos: ["https://evm.cronos.com", "https://cronos-evm-rpc.publicnode.com"],
+  moonbeam: ["https://rpc.api.moonbeam.network", "https://moonbeam.api.onfinality.io/public"],
+  kava: ["https://evm.kava.io", "https://kava-evm-rpc.publicnode.com"],
+  opbnb: ["https://opbnb-mainnet-rpc.bnbchain.org"],
+  "polygon-zkevm": ["https://zkevm-rpc.com"],
+  taiko: ["https://rpc.mainnet.taiko.xyz", "https://taiko-rpc.publicnode.com"],
+  worldchain: ["https://worldchain-mainnet.g.alchemy.com/public", "https://480.rpc.thirdweb.com"],
+  ink: ["https://rpc-gel.inkonchain.com", "https://rpc-qnd.inkonchain.com"],
+  soneium: ["https://rpc.soneium.org"],
+  abstract: ["https://api.mainnet.abs.xyz"],
+  metis: ["https://andromeda.metis.io/?owner=1088", "https://metis.drpc.org"],
+  manta: ["https://pacific-rpc.manta.network/http", "https://manta-pacific.drpc.org"],
+  core: ["https://rpc.coredao.org/", "https://core.drpc.org"],
+  fraxtal: ["https://rpc.frax.com", "https://fraxtal-rpc.publicnode.com"],
+  zora: ["https://rpc.zora.energy/"],
 };
 
 export const CHAIN_META = {
@@ -40,6 +66,28 @@ export const CHAIN_META = {
   sonic: { id: 146, native: "S", l2: false, label: "Sonic" },
   sepolia: { id: 11155111, native: "ETH", l2: false, label: "Ethereum Sepolia" },
   "base-sepolia": { id: 84532, native: "ETH", l2: true, label: "Base Sepolia" },
+  sei: { id: 1329, native: "SEI", l2: false, label: "Sei" },
+  mode: { id: 34443, native: "ETH", l2: true, label: "Mode" },
+  unichain: { id: 130, native: "ETH", l2: true, label: "Unichain" },
+  berachain: { id: 80094, native: "BERA", l2: false, label: "Berachain" },
+  hyperevm: { id: 999, native: "HYPE", l2: false, label: "HyperEVM" },
+  monad: { id: 143, native: "MON", l2: false, label: "Monad" },
+  fantom: { id: 250, native: "FTM", l2: false, label: "Fantom" },
+  cronos: { id: 25, native: "CRO", l2: false, label: "Cronos" },
+  moonbeam: { id: 1284, native: "GLMR", l2: false, label: "Moonbeam" },
+  kava: { id: 2222, native: "KAVA", l2: false, label: "Kava" },
+  opbnb: { id: 204, native: "BNB", l2: true, label: "opBNB" },
+  "polygon-zkevm": { id: 1101, native: "ETH", l2: true, label: "Polygon zkEVM" },
+  taiko: { id: 167000, native: "ETH", l2: true, label: "Taiko" },
+  worldchain: { id: 480, native: "ETH", l2: true, label: "World Chain" },
+  ink: { id: 57073, native: "ETH", l2: true, label: "Ink" },
+  soneium: { id: 1868, native: "ETH", l2: true, label: "Soneium" },
+  abstract: { id: 2741, native: "ETH", l2: true, label: "Abstract" },
+  metis: { id: 1088, native: "METIS", l2: true, label: "Metis" },
+  manta: { id: 169, native: "ETH", l2: true, label: "Manta Pacific" },
+  core: { id: 1116, native: "CORE", l2: false, label: "Core" },
+  fraxtal: { id: 252, native: "FRAX", l2: true, label: "Fraxtal" },
+  zora: { id: 7777777, native: "ETH", l2: true, label: "Zora" },
 };
 
 const CHAIN_ALIASES = {
@@ -92,6 +140,28 @@ const CHAIN_ALIASES = {
   "11155111": "sepolia",
   "base sepolia": "base-sepolia",
   "84532": "base-sepolia",
+  "1329": "sei", "sei network": "sei", "sei mainnet": "sei",
+  "34443": "mode", "mode mainnet": "mode",
+  "130": "unichain", "unichain mainnet": "unichain", uni: "unichain",
+  "80094": "berachain", "berachain mainnet": "berachain", bera: "berachain",
+  "999": "hyperevm", hyperliquid: "hyperevm", "hyperliquid l1": "hyperevm", "hyperliquid evm": "hyperevm", hype: "hyperevm",
+  "143": "monad", "monad mainnet": "monad", mon: "monad",
+  "250": "fantom", ftm: "fantom", "fantom opera": "fantom", opera: "fantom",
+  "25": "cronos", cro: "cronos", "cronos mainnet": "cronos",
+  "1284": "moonbeam", glmr: "moonbeam",
+  "2222": "kava", "kava evm": "kava",
+  "204": "opbnb",
+  "1101": "polygon-zkevm", "polygon zkevm": "polygon-zkevm", zkevm: "polygon-zkevm",
+  "167000": "taiko", "taiko mainnet": "taiko",
+  "480": "worldchain", "world chain": "worldchain",
+  "57073": "ink", inkonchain: "ink",
+  "1868": "soneium",
+  "2741": "abstract",
+  "1088": "metis", "metis andromeda": "metis", andromeda: "metis",
+  "169": "manta", "manta pacific": "manta",
+  "1116": "core", "core dao": "core", coredao: "core", "core blockchain": "core",
+  "252": "fraxtal",
+  "7777777": "zora", "zora network": "zora",
 };
 
 const WEI_PER_GWEI = 1e9;
@@ -173,8 +243,183 @@ async function nativeSpotUsd(symbol) {
   }
 }
 
+
+// ---------------------------------------------------------------------------
+// Non-EVM chains (0.3.5): honest declines with real native-unit facts for
+// Bitcoin and Solana, a real answer for Starknet, declines for the rest.
+// ---------------------------------------------------------------------------
+
+const SPECIAL_GAS = {
+  bitcoin: "bitcoin", btc: "bitcoin", xbt: "bitcoin",
+  solana: "solana", sol: "solana",
+  starknet: "starknet", strk: "starknet",
+};
+
+function classifySpecialGasChain(raw) {
+  let key = chainLookupKey(raw);
+  for (;;) {
+    if (SPECIAL_GAS[key]) return SPECIAL_GAS[key];
+    const next = key.replace(CHAIN_SUFFIX_RE, "").trim();
+    if (!next || next === key) return null;
+    key = next;
+  }
+}
+
+export const STARKNET_RPCS = [
+  "https://starknet-rpc.publicnode.com",
+  "https://rpc.starknet.lava.build",
+  "https://free-rpc.nethermind.io/mainnet-juno",
+];
+
+async function fetchJson(url, timeoutMs = 5000) {
+  const res = await fetch(url, {
+    signal: requestSignal(timeoutMs),
+    headers: { accept: "application/json", "user-agent": USER_AGENT },
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+async function bitcoinGasDecline(chainRaw) {
+  const asOf = new Date().toISOString();
+  let fees = null;
+  let feeSource = null;
+  try {
+    const j = await fetchJson("https://mempool.space/api/v1/fees/recommended");
+    if (Number.isFinite(j?.fastestFee) && Number.isFinite(j?.halfHourFee) && Number.isFinite(j?.hourFee)) {
+      fees = { fastest: j.fastestFee, halfHour: j.halfHourFee, hour: j.hourFee };
+      feeSource = "https://mempool.space/api/v1/fees/recommended";
+    }
+  } catch { /* try fallback */ }
+  if (!fees) {
+    try {
+      const j = await fetchJson("https://blockstream.info/api/fee-estimates");
+      const vals = Object.values(j || {}).filter((v) => Number.isFinite(v) && v > 0);
+      if (vals.length) {
+        const fastest = j["1"];
+        const halfHour = j["3"];
+        const hour = j["6"];
+        if ([fastest, halfHour, hour].every((v) => Number.isFinite(v))) {
+          fees = { fastest, halfHour, hour };
+          feeSource = "https://blockstream.info/api/fee-estimates";
+        }
+      }
+    } catch { /* decline without numbers */ }
+  }
+  const facts = fees
+    ? ` Current Bitcoin fee rates: fastest ~${fees.fastest} sat/vB, half-hour ~${fees.halfHour} sat/vB, one-hour ~${fees.hour} sat/vB (${feeSource}).`
+    : " Live fee rates in sat/vB could not be fetched from mempool.space or blockstream.info right now.";
+  return decline({
+    answer: `Bitcoin was asked for a gas price, but Bitcoin has no gas and no gwei — transaction fees are priced in sat/vB (satoshi per virtual byte).${facts}`,
+    chain: "bitcoin",
+    gas_price_gwei: null,
+    gas_price_wei: null,
+    fee_rates_sat_per_vb: fees,
+    as_of: asOf,
+    source: feeSource,
+  });
+}
+
+async function solanaGasDecline(chainRaw) {
+  const asOf = new Date().toISOString();
+  let medianPriority = null;
+  try {
+    const res = await rpcCall(SOLANA_RPCS, "getRecentPrioritizationFees", [], { timeoutMs: 6000 });
+    const samples = (Array.isArray(res.result) ? res.result : [])
+      .map((x) => Number(x?.prioritizationFee))
+      .filter((v) => Number.isFinite(v) && v >= 0)
+      .sort((a, b) => a - b);
+    if (samples.length) medianPriority = samples[Math.floor(samples.length / 2)];
+  } catch { /* decline without the median */ }
+  const prio = medianPriority != null
+    ? ` The recent median priority fee is ~${medianPriority} micro-lamports per compute unit.`
+    : " The recent median priority fee could not be fetched right now.";
+  return decline({
+    answer: `Solana was asked for a gas price in gwei, but Solana has no gas and no gwei: fees are a fixed 5,000 lamports per signature base fee plus an optional priority fee in micro-lamports per compute unit.${prio}`,
+    chain: "solana",
+    gas_price_gwei: null,
+    gas_price_wei: null,
+    base_fee_lamports_per_signature: 5000,
+    median_priority_fee_micro_lamports_per_cu: medianPriority,
+    as_of: asOf,
+  });
+}
+
+async function unknownGasDecline(chainRaw) {
+  return decline({
+    answer: `Gas price for '${String(chainRaw).trim()}' is not served: this deployment covers EVM chains with keyless public RPCs (${Object.keys(GAS_CHAINS).join(", ")}) plus Starknet. Bitcoin and Solana do not use gas/gwei; any other chain cannot be verified and no value is returned rather than guessing.`,
+    chain: String(chainRaw ?? "").trim().toLowerCase() || null,
+    gas_price_gwei: null,
+    gas_price_wei: null,
+    as_of: new Date().toISOString(),
+  });
+}
+
+function starknetWei(hex) {
+  if (typeof hex !== "string" || !/^0x[0-9a-fA-F]+$/.test(hex)) return null;
+  return BigInt(hex);
+}
+
+export async function starknetGas() {
+  const res = await rpcCall(STARKNET_RPCS, "starknet_getBlockWithTxHashes", ["latest"], { timeoutMs: 8000 });
+  const blk = res.result || {};
+  const l2Wei = starknetWei(blk?.l2_gas_price?.price_in_wei);
+  const l1Wei = starknetWei(blk?.l1_gas_price?.price_in_wei);
+  const l1DataWei = starknetWei(blk?.l1_data_gas_price?.price_in_wei);
+  const l2Fri = starknetWei(blk?.l2_gas_price?.price_in_fri);
+  const l1Fri = starknetWei(blk?.l1_gas_price?.price_in_fri);
+  const l1DataFri = starknetWei(blk?.l1_data_gas_price?.price_in_fri);
+  // Headline: the L2 gas price in wei when present and positive, else the L1
+  // gas price — named explicitly in the answer.
+  const headlineIsL2 = l2Wei != null && l2Wei > 0n;
+  const headlineWei = headlineIsL2 ? l2Wei : l1Wei;
+  if (headlineWei == null || headlineWei < 0n) {
+    throw Object.assign(new Error("starknet block carries no valid gas price"), { http: 502, status: "unavailable" });
+  }
+  const gasGwei = Number(headlineWei) / 1e9;
+  if (!Number.isFinite(gasGwei) || gasGwei < 0 || gasGwei > 100000) {
+    throw Object.assign(new Error(`starknet gas price ${gasGwei} gwei is outside the canonical range [0, 100000]`), { http: 502 });
+  }
+  const blockNumber = typeof blk.block_number === "number" ? blk.block_number : null;
+  const asOf = new Date().toISOString();
+  const answer = `Current gas price on Starknet: ${gasGwei} gwei — the headline figure is the ${headlineIsL2 ? "L2" : "L1"} gas price in wei${blockNumber != null ? ` near block ${blockNumber} (approximate context)` : ""}. L1 ${l1Wei != null ? Number(l1Wei) / 1e9 : "unknown"} gwei, L1 data ${l1DataWei != null ? Number(l1DataWei) / 1e9 : "unknown"} gwei.`;
+  return {
+    answer,
+    chain: "starknet",
+    chain_id: null,
+    gas_price_gwei: gasGwei,
+    gas_price_wei: headlineWei.toString(),
+    headline_price: headlineIsL2 ? "l2_gas_price" : "l1_gas_price",
+    l2_gas_price_wei: l2Wei?.toString() ?? null,
+    l2_gas_price_fri: l2Fri?.toString() ?? null,
+    l1_gas_price_wei: l1Wei?.toString() ?? null,
+    l1_gas_price_fri: l1Fri?.toString() ?? null,
+    l1_data_gas_price_wei: l1DataWei?.toString() ?? null,
+    l1_data_gas_price_fri: l1DataFri?.toString() ?? null,
+    block_number: blockNumber,
+    as_of: asOf,
+    source: res.endpoint,
+    evidence_sha256: evidenceHash({ chain: "starknet", blockNumber, l2Wei: l2Wei?.toString(), l1Wei: l1Wei?.toString() }),
+    verdict: "gas_price",
+    confidence: 0.9,
+    reason: `starknet_getBlockWithTxHashes latest block via ${res.endpoint}; headline is ${headlineIsL2 ? "l2_gas_price.price_in_wei" : "l1_gas_price.price_in_wei (no positive l2 price in the block)"}; fri prices preserved alongside wei.`,
+  };
+}
+
 export async function gasPrice(chainRaw) {
-  const chain = normalizeGasChain(chainRaw);
+  let chain = null;
+  try {
+    chain = normalizeGasChain(chainRaw);
+  } catch {
+    chain = null;
+  }
+  if (!chain) {
+    const special = classifySpecialGasChain(chainRaw);
+    if (special === "starknet") return starknetGas();
+    if (special === "bitcoin") return bitcoinGasDecline(chainRaw);
+    if (special === "solana") return solanaGasDecline(chainRaw);
+    return unknownGasDecline(chainRaw);
+  }
   const endpoints = GAS_CHAINS[chain];
   const meta = CHAIN_META[chain];
 

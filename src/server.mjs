@@ -5,12 +5,14 @@
 import http from "node:http";
 import { validatorPerformance } from "./beacon.mjs";
 import { gasPrice } from "./gas.mjs";
-import { tokenSupply, tokenHolders, assertSingleChainScope } from "./token.mjs";
+import { tokenSupply, tokenHolders, AGGREGATE_SCOPE_RE } from "./token.mjs";
 import { walletBalance, extractWalletParamsFromQuery } from "./wallet.mjs";
 import { tvlLookup } from "./tvl.mjs";
 import { RpcError, requestContext } from "./rpc.mjs";
 import { randomUUID } from "node:crypto";
 import { oneScope, assertNoMalformedAddresses } from "./scope.mjs";
+import { journalWrite } from "./journal.mjs";
+import { TOKENS } from "./token.mjs";
 import { normalizeGasChain } from "./gas.mjs";
 
 const PORT = Number(process.env.PORT || 8710);
@@ -20,6 +22,7 @@ const STARTED_AT = new Date().toISOString();
 const stats = {
   requests: 0,
   ok: 0,
+  declined: 0,
   errors: 0,
   by_path: {},
   recent_errors: [],
@@ -127,10 +130,7 @@ const routes = {
     // Reject cross-chain aggregate asks on the RAW query before extraction,
     // and reject malformed address-like tokens before anything is extracted —
     // even when structured fields are also present.
-    if (rawq) {
-      assertSingleChainScope(rawq);
-      assertNoMalformedAddresses(rawq);
-    }
+    if (rawq) assertNoMalformedAddresses(rawq);
     const exToken = rawq ? extractTokenFromQuery(rawq) : null;
     const exChain = rawq ? extractChainFromQuery(rawq) : null;
     const token = single([q.get("token"), q.get("symbol"), q.get("address"), q.get("contract"), exToken]);
@@ -141,15 +141,13 @@ const routes = {
         { http: 400 }
       );
     }
+    if (rawq && AGGREGATE_SCOPE_RE.test(rawq)) return tokenSupply(rawq, chain);
     return tokenSupply(token, chain);
   },
 
   "/v1/token-holders": async (q) => {
     const rawq = rawQueryOf(q);
-    if (rawq) {
-      assertSingleChainScope(rawq);
-      assertNoMalformedAddresses(rawq);
-    }
+    if (rawq) assertNoMalformedAddresses(rawq);
     const exToken = rawq ? extractTokenFromQuery(rawq) : null;
     const exChain = rawq ? extractChainFromQuery(rawq) : null;
     const token = single([q.get("token"), q.get("symbol"), q.get("address"), q.get("contract"), exToken]);
@@ -160,6 +158,7 @@ const routes = {
         { http: 400 }
       );
     }
+    if (rawq && AGGREGATE_SCOPE_RE.test(rawq)) return tokenHolders(rawq, chain);
     return tokenHolders(token, chain);
   },
 
@@ -170,18 +169,43 @@ const routes = {
     if (rawq) assertNoMalformedAddresses(rawq);
     const p = rawq ? extractWalletParamsFromQuery(rawq) : { address: null, chain: null, token: null };
     const address = single([q.get("address"), q.get("wallet"), p.address]);
-    const chain = single([q.get("chain"), q.get("network"), p.chain], chainCanon);
-    const token = single([q.get("token"), q.get("asset"), p.token]);
+    let chain = single([q.get("chain"), q.get("network"), p.chain], chainCanon);
+    let token = single([q.get("token"), q.get("asset"), p.token]);
     if (!address) {
       throw Object.assign(
         new Error("missing required parameter: address (0x EVM address or .eth ENS name)"),
         { http: 400 }
       );
     }
-    if (!chain) {
-      throw Object.assign(new Error("missing required parameter: chain"), { http: 400 });
+    // 0.3.5: the node sometimes puts the token symbol in the chain param
+    // (e.g. chain=USDC). A chain value that is no chain but IS a known token
+    // symbol — with token empty or the same symbol — is treated as the token
+    // on ethereum, disclosed via chain_inferred.
+    let chainOpts = {};
+    if (chain) {
+      const upper = String(chain).trim().toUpperCase();
+      const isTokenSymbol = Object.values(TOKENS).some((tbl) => tbl[upper]);
+      let knownChain = true;
+      try {
+        normalizeGasChain(chain);
+      } catch {
+        knownChain = false;
+      }
+      const solanaWord = ["solana", "sol"].includes(String(chain).trim().toLowerCase());
+      if (!knownChain && !solanaWord && isTokenSymbol && (!token || String(token).trim().toUpperCase() === upper)) {
+        token = upper;
+        chain = "ethereum";
+        chainOpts = {
+          chainInferred: true,
+          chainBasis: `chain parameter carried token symbol '${upper}'; treated as the token on ethereum`,
+        };
+      }
     }
-    return walletBalance(address, chain, token);
+    if (!chain) {
+      chain = "ethereum";
+      chainOpts = { chainInferred: true, chainBasis: "no chain named; defaulted to ethereum" };
+    }
+    return walletBalance(address, chain, token, chainOpts);
   },
 
   "/v1/tvl": async (q) => {
@@ -206,7 +230,7 @@ const routes = {
   "/health": async () => ({
     ok: true,
     service: "plumbline",
-    version: "0.3.4",
+    version: "0.3.5",
     started_at: STARTED_AT,
     as_of: new Date().toISOString(),
     stats,
@@ -223,13 +247,15 @@ function errorCodeFor(e) {
   return "E_INTERNAL";
 }
 
-function recordStat(pathname, ok, queryStr, ms, errorCode) {
+function recordStat(pathname, ok, queryStr, ms, errorCode, declined = false) {
   if (pathname === "/health") return;
   stats.requests++;
-  if (ok) stats.ok++;
+  if (ok && !declined) stats.ok++;
+  else if (declined) stats.declined++;
   else stats.errors++;
-  const bucket = (stats.by_path[pathname] ||= { ok: 0, error: 0 });
-  if (ok) bucket.ok++;
+  const bucket = (stats.by_path[pathname] ||= { ok: 0, declined: 0, error: 0 });
+  if (ok && !declined) bucket.ok++;
+  else if (declined) bucket.declined++;
   else bucket.error++;
   // M-02: no raw query strings, params or error text in logs — only the
   // random request id, route, version, result class, latency and presence
@@ -239,8 +265,8 @@ function recordStat(pathname, ok, queryStr, ms, errorCode) {
       id: randomUUID(),
       ts: new Date().toISOString(),
       path: pathname,
-      version: "0.3.4",
-      result: ok ? "ok" : "error",
+      version: "0.3.5",
+      result: declined ? "declined" : ok ? "ok" : "error",
       ms,
       has_params: Boolean(queryStr),
       ...(errorCode ? { error_code: errorCode } : {}),
@@ -286,28 +312,52 @@ const server = http.createServer(async (req, res) => {
     // One per-request deadline shared by every RPC/REST read inside the
     // handler (AsyncLocalStorage) — failovers and body reads included.
     const out = await requestContext(deadlineAt, () => handler(strictParams(url.searchParams)));
+    const isDecline = out?.status === "not_served";
     // A TVL lookup without a verified number is unavailable data, never a
-    // successful empty answer.
-    if (url.pathname === "/v1/tvl" && out.tvl_usd == null) {
+    // successful empty answer — unless it is an explicit honest decline.
+    if (url.pathname === "/v1/tvl" && out.tvl_usd == null && !isDecline) {
       throw Object.assign(new Error(out.verdict || "tvl unavailable"), { http: 502, status: "unavailable" });
     }
     const ms = Date.now() - started;
     out.signal_status = "ok";
     out.served_by = "plumbline";
     out.latency_ms = ms;
-    recordStat(url.pathname, true, url.search, ms, null);
+    recordStat(url.pathname, true, url.search, ms, null, isDecline);
+    if (url.pathname.startsWith("/v1/")) journalWrite({
+      ts: new Date().toISOString(),
+      id: randomUUID(),
+      path: url.pathname,
+      params: Object.fromEntries(url.searchParams.entries()),
+      result: isDecline ? "declined" : "ok",
+      ms,
+      chain: out.chain ?? null,
+      token: out.token_symbol ?? out.token ?? null,
+      protocol: out.protocol_or_chain ?? null,
+      status: out.status ?? null,
+      verdict: out.verdict ?? null,
+      value: out.total_supply ?? out.balance ?? out.gas_price_gwei ?? out.tvl_usd ?? out.holders_count ?? out.effective_balance ?? null,
+    }).catch(() => {});
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(out));
   } catch (e) {
     const ms = Date.now() - started;
     recordStat(url.pathname, false, url.search, ms, errorCodeFor(e));
+    if (url.pathname.startsWith("/v1/")) journalWrite({
+      ts: new Date().toISOString(),
+      id: randomUUID(),
+      path: url.pathname,
+      params: Object.fromEntries(url.searchParams.entries()),
+      result: "error",
+      error: e.message,
+      ms,
+    }).catch(() => {});
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ signal_status: "error", error: e.message, path: url.pathname, ...(e.status ? { status: e.status } : {}) }));
   }
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`plumbline v0.3.4 listening on http://${HOST}:${PORT} — paths: ${Object.keys(routes).join(", ")}`);
+  console.log(`plumbline v0.3.5 listening on http://${HOST}:${PORT} — paths: ${Object.keys(routes).join(", ")}`);
 });
 
 for (const sig of ["SIGTERM", "SIGINT"]) {

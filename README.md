@@ -11,7 +11,7 @@
 > cross-source correctness harness anyone can re-run.
 
 - **Track:** Hackathon Season II, Track 01 (Miners / Supply)
-- **Source release:** `v0.3.4` (17 Dec 2026 UTC) — versioned separately from any running deployment. Running endpoint health: `https://hermes-node.tail007e79.ts.net:8443/health`
+- **Source release:** `v0.3.5` (19 Dec 2026 UTC) — versioned separately from any running deployment. Running endpoint health: `https://hermes-node.tail007e79.ts.net:8443/health`
 - **Active Registration:** **`Reg #6355`** / slug **`plumbline-chain`** (`activation_status: active`, `routable: true`, wallet `0x51b0228bd9B8BF78CEDB11Cb485BA9F80cCf4655`)
 - **Active Intents (5):** `VALIDATOR_PERFORMANCE_VERIFY_GENERAL`, `GAS_PRICE_GENERAL`, `TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL`, `WALLET_BALANCE_CHECK_GENERAL`, `TVL_LOOKUP_GENERAL` *(HTTP `/v1/token-holders` is also implemented and tested locally, intentionally left undeclared on `#6355`)*
 - **Live Public Endpoint:** `https://hermes-node.tail007e79.ts.net:8443`
@@ -38,7 +38,7 @@ agent question ──► Telegraph node ──► miners/plumbline-chain.yaml (i
       ┌────────────────────────────────────┼──────────────────────────────────┐
       ▼                                    ▼                                  ▼
 Beacon State API                   Multi-RPC Quorum                   Direct eth_call
-(effective_balance in gwei         (eth_gasPrice across 16 EVM        (totalSupply + decimals
+(effective_balance in gwei         (eth_gasPrice across 38 EVM        (totalSupply + decimals
  & ETH, slashed, 0x02,             chains + EIP-1559 + native         + symbol via BigInt on
  execution addr, head slot)        token USD transfer cost)           explicit chain/contract)
       └────────────────────────────────────┼──────────────────────────────────┘
@@ -54,9 +54,9 @@ Beacon State API                   Multi-RPC Quorum                   Direct eth
 | Module / Capability | Official Intent & Scored Field | What It Guarantees |
 |---|---|---|
 | `src/beacon.mjs` | `VALIDATOR_PERFORMANCE_VERIFY_GENERAL` (`effective_balance` in `gwei`) | Exact beacon-chain state read for `0x01` regular, `0x02` consolidated (>32 ETH, e.g. #206 at 314 ETH and #2404200 at 103 ETH), slashed zero-balance (#1731581), and high-index/exponent-formatted indices; cites head slot & SHA-256 digest |
-| `src/gas.mjs` | `GAS_PRICE_GENERAL` (`gas_price_gwei`, `transfer_fee_usd`, `chain`, `as_of`) | Multi-RPC median quorum across **16 EVM chains** (Ethereum, Base, Polygon, Arbitrum, Optimism, BSC, Avalanche, Linea, Scroll, Gnosis, zkSync Era, Celo, Mantle, Sonic, Sepolia, Base Sepolia) + EIP-1559 breakdown + native-token USD transfer cost |
+| `src/gas.mjs` | `GAS_PRICE_GENERAL` (`gas_price_gwei`, `transfer_fee_usd`, `chain`, `as_of`) | Multi-RPC median quorum across **38 EVM chains** (Ethereum, Base, Polygon, Arbitrum, Optimism, BSC, Avalanche, Linea, Scroll, Gnosis, zkSync Era, Celo, Mantle, Sonic, Sei, Mode, Unichain, Berachain, HyperEVM, Monad, Fantom, Cronos, Moonbeam, Kava, opBNB, Polygon zkEVM, Taiko, World Chain, Ink, Soneium, Abstract, Metis, Manta, Core, Fraxtal, Zora, Sepolia, Base Sepolia — every addition verified live against a keyless public RPC) plus **Starknet** (`starknet_getBlockWithTxHashes`) + EIP-1559 breakdown + native-token USD transfer cost |
 | `src/token.mjs` (`tokenSupply`) | `TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL` (`total_supply` in whole tokens) | Direct `eth_call` `totalSupply()` + `decimals()` + `symbol()` scaled with exact `BigInt` arithmetic, all reads pinned to one block; isolates contracts per chain (`ethereum:USDT` != `polygon:USDT`), resolves bare addresses unambiguously or refuses multi-chain collisions honestly |
-| `src/wallet.mjs` (`walletBalance`) | `WALLET_BALANCE_CHECK_GENERAL` (`balance` in whole token units) | Native `eth_getBalance` or ERC-20 `balanceOf()`/`decimals()`/`symbol()` pinned to one block across 16 EVM chains; `.eth` ENS names resolved on-chain via the ENS registry (ensideas fallback) |
+| `src/wallet.mjs` (`walletBalance`) | `WALLET_BALANCE_CHECK_GENERAL` (`balance` in whole token units) | Native `eth_getBalance` or ERC-20 `balanceOf()`/`decimals()`/`symbol()` pinned to one block across the EVM chains, plus Solana native SOL and USDC/USDT SPL balances; `.eth` ENS names resolved on-chain via the ENS registry (ensideas fallback) |
 | `src/tvl.mjs` (`tvlLookup`) | `TVL_LOOKUP_GENERAL` (`tvl_usd`, `chain_tvl_usd` in USD) | DefiLlama protocol/chain TVL with parent-protocol aggregates and chain filters, plus summed DEX pool liquidity from DexScreener + GeckoTerminal for token contracts |
 | `miners/plumbline-chain.yaml` | All 5 declared intents (`intent_mapping`) | Canonical request params (`validator_index`, `chain`, `token`, `address`, `protocol`) and output field paths |
 | `src/server.mjs` | HTTP surface + `/health` | Structured JSON request logging, per-endpoint ok/error counters, `signal_status` error envelope, backward-compatible aliases + NL fallback |
@@ -77,7 +77,7 @@ curl "http://localhost:8710/v1/validator-performance?validator_index=206"
 # Slashed zero-balance validator
 curl "http://localhost:8710/v1/validator-performance?validator_index=1731581"
 
-# Multi-RPC quorum gas price across 16 EVM chains + native USD transfer cost
+# Multi-RPC quorum gas price across 38 EVM chains + Starknet + native USD transfer cost
 curl "http://localhost:8710/v1/gas-price?chain=ethereum"
 curl "http://localhost:8710/v1/gas-price?chain=linea"
 
@@ -112,12 +112,14 @@ Paid mode requires a compatible Telegraph Purse build that enforces explicit rou
 
 1. **Read-only public chain state:** Plumbline holds no private keys, signs no transactions, and cannot spend funds.
 2. **Evidence-class honesty:** Every response names its exact `source`, observation timestamp (`as_of`), and SHA-256 digest of the upstream payload (`evidence_sha256`).
-3. **Never guess or fabricate:** Unsupported chains, multi-chain ambiguous bare addresses (e.g. `0x50c5…` which is DAI on Base and LYRA on Optimism), malformed validator IDs, or unavailable counts return `signal_status: "error"` (declared via `errors.status_path` in YAML) so callers can distinguish failures from answers. Check `signal_status` separately from HTTP status; payment terms are determined by the caller and Telegraph.
-4. **Precision integrity:** ERC-20 `totalSupply()` scaling uses exact `BigInt` division so 18-decimal high-supply tokens never suffer IEEE-754 float drift.
+3. **Three outcomes, never a fabricated number:** Every request ends as **answered** (verified value), **honest decline** (HTTP 200, `signal_status:"ok"`, `status:"not_served"`, confidence 0, scored fields explicitly `null`, plus a truthful explanation — e.g. Bitcoin has no gas so the answer carries real sat/vB fee rates instead of a made-up gwei figure) or **error** (`signal_status:"error"` for malformed input: bad addresses, conflicting scopes/aliases, multiple assets, missing parameters, upstream outages). Well-formed questions outside served coverage — unknown tokens/protocols, non-EVM chains, cross-chain aggregate asks — decline rather than error or guess. Check `signal_status` and `status` separately from HTTP status; payment terms are determined by the caller and Telegraph.
+4. **Default-chain disclosure:** a token or wallet question without a chain is answered on ethereum (or the token's canonical home chain) with `chain_inferred:true` and `chain_basis` in the body — explicit scopes always win and conflicting scopes stay errors.
+5. **Precision integrity:** ERC-20 `totalSupply()` scaling uses exact `BigInt` division so 18-decimal high-supply tokens never suffer IEEE-754 float drift.
+6. **Opt-in private request journal:** when the operator sets `REQUEST_JOURNAL_PATH`, the server appends one JSON line per `/v1` request to that local file — timestamp, request id, path, raw request parameters, result class and compact answer fields. The file is created `0600`, rotated once at 5 MB, never exposed over HTTP or `/health`, and journal failures never affect requests. When unset there is zero behaviour change.
 
 ## Engineering Highlights (Verified)
 
-- **Live Active Miner (`Reg #6355` / `plumbline-chain`, v0.3.4 source release — 5 declared intents):**
+- **Live Active Miner (`Reg #6355` / `plumbline-chain`, v0.3.5 source release — 5 declared intents):**
   - Registration tx: `0x0062d5b4e5df9c8cdd984ee19d64b3838bd3a9739a7842678b055960e1561491` (Sepolia block `12287526`)
   - 3-intent expansion (`updateMiner`) tx: `0xd16bf5254de3cad263da6306662d1e93d0bd772ed085a620d4ce75cb6021fd47` (Sepolia block `12287598`); descriptor extended to 5 intents (`WALLET_BALANCE_CHECK_GENERAL`, `TVL_LOOKUP_GENERAL` added) in v0.3.x
   - Node status: `activation_status: "active"`; declared intents: Validator, Gas, Token Supply, Wallet Balance, TVL
@@ -125,9 +127,9 @@ Paid mode requires a compatible Telegraph Purse build that enforces explicit rou
 - **Zero npm dependencies:** standard-library Node.js 20+ (`node:http`, `node:crypto`, `fetch`, `node:test`).
 - **Exact decimal fields:** Use `total_supply_exact` or `balance_exact` for exact decimal values; JSON numbers can lose precision.
 - **Test & sustained reliability counts:**
-  - `node --test test/*.test.mjs`: **48/48** offline behavioral unit tests pass
-  - `npm run evalsim`: 28/28 live endpoint cases — **historical** result, not verified on the v0.3.4 source release
-  - Static ERC-20 registry on-chain verification: 55/55 — **historical** result, not verified on the v0.3.4 source release
+  - `node --test test/*.test.mjs`: **58/58** offline behavioral unit tests pass
+  - `npm run evalsim`: 28/28 live endpoint cases — **historical** result, not verified on the v0.3.5 source release
+  - Static ERC-20 registry on-chain verification: 55/55 — **historical** result, not verified on the v0.3.5 source release
   - 4-hourly cron (`evidence/correctness-log.md`): **148/149 (99.3%)** verified across 13 independent timestamped runs (Dec 5–8)
 
 
@@ -174,7 +176,7 @@ plumb/
 ├── src/
 │   ├── server.mjs      — HTTP server, structured access logging, /health metrics
 │   ├── beacon.mjs      — Ethereum beacon-chain validator state verification
-│   ├── gas.mjs         — Multi-RPC quorum gas oracle across 16 EVM chains + USD transfer cost
+│   ├── gas.mjs         — Multi-RPC quorum gas oracle across 38 EVM chains + Starknet + USD transfer cost
 │   ├── token.mjs       — BigInt ERC-20 totalSupply(), bare-address chain probe, holder counts
 │   ├── wallet.mjs      — Wallet native/ERC-20 balances, on-chain ENS resolution, NL param extraction
 │   ├── tvl.mjs         — DefiLlama protocol/chain TVL + DEX pool liquidity lookups
