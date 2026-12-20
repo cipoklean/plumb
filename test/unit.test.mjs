@@ -567,6 +567,7 @@ test("resolveProtocolSlug maps aliases, parent aggregates and exact children", (
     { slug: "eigenlayer", name: "EigenLayer" },
     { slug: "maker", name: "Maker" },
     { slug: "sky", name: "Sky", parentProtocol: "parent#maker" },
+    { slug: "sky-lending", name: "Sky Lending", parentProtocol: "parent#maker", previousNames: ["MakerDAO"] },
     { slug: "sushi", name: "SushiSwap" },
     { slug: "sushi-amm", name: "SushiSwap AMM", parentProtocol: "parent#sushi" },
     { slug: "ether-fi", name: "Ether.fi" },
@@ -580,8 +581,8 @@ test("resolveProtocolSlug maps aliases, parent aggregates and exact children", (
     ["Curve", "curve-finance", true],
     ["Compound", "compound-finance", true],
     ["EigenLayer", "eigencloud", true],
-    ["MakerDAO", "sky", true],
-    ["Maker", "sky", true],
+    ["MakerDAO", "sky-lending", false],
+    ["Maker", "sky-lending", false],
     ["Sky", "sky", true],
     ["SushiSwap", "sushi", true],
     ["EtherFi", "ether.fi", true],
@@ -656,7 +657,7 @@ test("server.mjs records safe error codes and excludes /health from stats", () =
   const rs = src.match(/function recordStat\([^)]*\) \{[\s\S]*?\n\}/);
   assert.ok(rs, "recordStat not found");
   assert.ok(rs[0].includes('"/health"'), "recordStat must exclude /health");
-  assert.ok(src.includes('version: "0.3.7"'));
+  assert.ok(src.includes('version: "0.3.8"'));
 });
 
 test("validator id: plain, float and exponent forms of an integer are accepted; anything else is refused", () => {
@@ -1139,7 +1140,8 @@ test("tvl protocol detail: empty object -> unavailable; scoped non-listed chain 
     };
     const out = await tvlLookup("aave", "arbitrum");
     assert.equal(out.tvl_usd, null);
-    assert.match(out.verdict, /chain_not_listed/);
+    assert.equal(out.verdict, "not_served"); // 0.3.8: chain_not_listed is an honest decline
+    assert.equal(out.decline_reason, "chain_not_listed");
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -1389,11 +1391,11 @@ test("0.3.5: tvl answers echo the asked name when it differs from canonical", as
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
     const u = String(url);
-    if (u.endsWith("api.llama.fi/protocols")) return new Response(JSON.stringify([{ name: "Sky", slug: "sky-lending" }]), { status: 200 });
+    if (u.endsWith("api.llama.fi/protocols")) return new Response(JSON.stringify([{ name: "Sky Lending", slug: "sky-lending", previousNames: ["MakerDAO"] }]), { status: 200 });
     if (u.endsWith("api.llama.fi/v2/chains")) return new Response(JSON.stringify([{ name: "Ethereum", tvl: 1e9 }]), { status: 200 });
-    if (u.includes("api.llama.fi/protocol/sky")) {
+    if (u.includes("api.llama.fi/protocol/sky-lending")) {
       return new Response(JSON.stringify({
-        name: "Sky",
+        name: "Sky Lending",
         tvl: [{ totalLiquidityUSD: 5e9 }],
         currentChainTvls: { Ethereum: 5e9 },
       }), { status: 200 });
@@ -1402,7 +1404,7 @@ test("0.3.5: tvl answers echo the asked name when it differs from canonical", as
   };
   t.after(() => { globalThis.fetch = realFetch; });
   const out = await tvlLookup("MakerDAO", null);
-  assert.match(out.answer, /MakerDAO \(listed on DefiLlama as Sky\)/);
+  assert.match(out.answer, /MakerDAO \(listed on DefiLlama as Sky Lending\)/);
   assert.equal(out.requested, "MakerDAO");
   assert.equal(out.tvl_usd, 5e9);
   resetTvlCache();
@@ -1548,7 +1550,9 @@ test("0.3.7: chain_not_listed declines the chain figure without assuming zero", 
   const out = await tvlLookup("Rocket Pool", "arbitrum");
   assert.match(out.answer, /lists no TVL for .* so no chain figure is returned rather than assuming zero/);
   assert.equal(out.tvl_usd, null);
-  assert.equal(out.verdict, "chain_not_listed");
+  assert.equal(out.verdict, "not_served"); // 0.3.8: chain_not_listed is now an honest decline
+  assert.equal(out.decline_reason, "chain_not_listed");
+  assert.equal(out.global_tvl_usd, 500000000);
 });
 
 test("0.3.7: sub-million amounts print exact without 'about'", async (t) => {
@@ -1583,9 +1587,652 @@ test("0.3.7: chain TVL answer wording", async (t) => {
 test("0.3.7: token supply answer carries grouped supply, raw, and decimals", async (t) => {
   stubErc20Rpc(t, { supply: 10n ** 27n, decimals: 18 });
   const out = await tokenSupply("UNI", null);
-  assert.match(out.answer, /^The total supply of UNI \(0x[0-9a-fA-F]{40}\) on ethereum is 1,000,000,000 UNI at block \d+ \(raw 1000000000000000000000000000 with 18 decimals\), read on-chain with totalSupply\(\)/);
+  assert.match(out.answer, /^The total supply of UNI \(0x[0-9a-fA-F]{40}\) on Ethereum is 1,000,000,000 UNI at block \d+ \(raw 1000000000000000000000000000 with 18 decimals\), read on-chain with totalSupply\(\)/);
   assert.equal(groupThousands("603501051.644182"), "603,501,051.644182");
   assert.equal(groupThousands("999"), "999");
   assert.equal(groupThousands("1000"), "1,000");
   assert.equal(groupThousands("0.000001"), "0.000001");
+});
+
+// ---------------------------------------------------------------------------
+// 0.3.8 — resolver correctness overhaul
+// ---------------------------------------------------------------------------
+
+const P038_PARENTS = [
+  { id: "parent#aave", name: "Aave" },
+  { id: "parent#maker", name: "Sky" },
+  { id: "parent#kamino-finance", name: "Kamino" },
+  { id: "parent#lido", name: "Lido" },
+  { id: "parent#uniswap", name: "Uniswap" },
+  { id: "parent#curve-finance", name: "Curve Finance" },
+];
+const P038_LIST = [
+  { slug: "aave-v3", name: "Aave V3", parentProtocol: "parent#aave", category: "Lending", tvl: 100 },
+  { slug: "aave-v2", name: "Aave V2", parentProtocol: "parent#aave", category: "Lending", tvl: 50 },
+  { slug: "sky-lending", name: "Sky Lending", parentProtocol: "parent#maker", category: "CDP", tvl: 80, previousNames: ["MakerDAO"] },
+  { slug: "kamino-lend", name: "Kamino Lend", parentProtocol: "parent#kamino-finance", category: "Lending", tvl: 40 },
+  { slug: "lido-core", name: "Lido Core", parentProtocol: "parent#lido", category: "Liquid Staking", tvl: 200 },
+  { slug: "uniswap-v3", name: "Uniswap V3", parentProtocol: "parent#uniswap", category: "DEX", tvl: 150 },
+  { slug: "curve-dex", name: "Curve DEX", parentProtocol: "parent#curve-finance", category: "DEX", tvl: 90 },
+  { slug: "rocket-pool", name: "Rocket Pool", category: "Liquid Staking", tvl: 60 },
+  { slug: "lightning-network", name: "Lightning Network", category: "Chain", tvl: 30 },
+  { slug: "lightning-small", name: "Lightning Small", category: "Chain", tvl: 1 },
+];
+
+test("0.3.8: resolveProtocolSlug table matches the spec expectations", () => {
+  const cases = [
+    ["MakerDAO", "sky-lending", false],
+    ["Maker", "sky-lending", false],
+    ["Sky", "sky", true],
+    ["Kamino", "kamino", true],
+    ["lightning", "lightning-network", false],
+    ["Lido Finance", "lido", true],
+    ["Lido DAO", "lido", true],
+    ["Uniswap DEX", "uniswap", true],
+    ["Aave", "aave", true],
+    ["AAVE", "aave", true],
+    ["Aave V3", "aave-v3", false],
+    ["Curve", "curve-finance", true],
+    ["Rocket Pool", "rocket-pool", false],
+  ];
+  for (const [q, slug, isParent] of cases) {
+    const r = resolveProtocolSlug(q, P038_LIST, P038_PARENTS);
+    assert.equal(r.targetSlug, slug, `${q} -> ${slug} (got ${r.targetSlug})`);
+    assert.equal(r.isParentProtocol, isParent, `${q} parent flag`);
+  }
+  const fuzzy = resolveProtocolSlug("lightning", P038_LIST, P038_PARENTS);
+  assert.equal(fuzzy.fuzzy, true);
+});
+
+test("0.3.8: exact names win over generic-suffix stripping", () => {
+  // "Lightning Network" is an exact protocol name — stripping "network" must
+  // not reroute it anywhere else.
+  const r = resolveProtocolSlug("Lightning Network", P038_LIST, P038_PARENTS);
+  assert.equal(r.targetSlug, "lightning-network");
+  assert.equal(r.isParentProtocol, false);
+});
+
+test("0.3.8: fuzzy reject carries up to 3 candidate names", () => {
+  const list = [
+    { slug: "alpha-one", name: "Alpha One", tvl: 100 },
+    { slug: "alpha-two", name: "Alpha Two", tvl: 95 },
+    { slug: "alpha-three", name: "Alpha Three", tvl: 90 },
+    { slug: "alpha-four", name: "Alpha Four", tvl: 80 },
+  ];
+  assert.throws(() => resolveProtocolSlug("alpha", list, []), (e) => {
+    assert.equal(e.http, 404);
+    assert.deepEqual(e.candidates, ["Alpha One", "Alpha Two", "Alpha Three"]);
+    return true;
+  });
+});
+
+test("0.3.8: fuzzy accept requires only-one or 5x dominance", () => {
+  const single = [{ slug: "beta-protocol", name: "Beta Protocol", tvl: 10 }];
+  const r = resolveProtocolSlug("beta", single, []);
+  assert.equal(r.targetSlug, "beta-protocol");
+  assert.equal(r.fuzzy, true);
+  const dominated = [
+    { slug: "gamma-one", name: "Gamma One", tvl: 100 },
+    { slug: "gamma-two", name: "Gamma Two", tvl: 10 },
+  ];
+  const r2 = resolveProtocolSlug("gamma", dominated, []);
+  assert.equal(r2.targetSlug, "gamma-one");
+  const notDominant = [
+    { slug: "delta-one", name: "Delta One", tvl: 100 },
+    { slug: "delta-two", name: "Delta Two", tvl: 30 },
+  ];
+  assert.throws(() => resolveProtocolSlug("delta", notDominant, []), /unknown DeFi protocol/);
+});
+
+test("0.3.8: query cleaning table (spec 1b)", async () => {
+  const { cleanTvlQueryNoise } = await import("../src/tvl.mjs");
+  const cases = [
+    ["tvl of Aave", "Aave"],
+    ["the total value locked in the aave protocol", "aave"],
+    ["Aave's TVL", "Aave"],
+    ["Aave TVL", "Aave"],
+    ["what is the current TVL of Aave?", "Aave"],
+    ["THE rocket pool", "rocket pool"],
+    ["PancakeSwap protocol", "PancakeSwap"],
+    ["TVL of Aave", "Aave"],
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(cleanTvlQueryNoise(input), expected, `clean(${input})`);
+  }
+  // chain extraction still works on the cleaned text
+  const p1 = parseTvlQuery("Aave V3 protocol on Ethereum");
+  assert.equal(p1.query, "Aave V3");
+  assert.ok(/ethereum/i.test(p1.chain));
+  const p2 = parseTvlQuery("TVL of Aave on Arbitrum");
+  assert.equal(p2.query, "Aave");
+  assert.ok(/arbitrum/i.test(p2.chain));
+});
+
+function stubLlamaFull(t, { list = [], detail = {}, detailSlug = "rocket-pool", nowTvl, lite, detailStatus = 200 }) {
+  resetTvlCache();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("lite/protocols2")) {
+      if (lite === "fail") return new Response("err", { status: 500 });
+      return new Response(JSON.stringify({ parentProtocols: lite || [] }), { status: 200 });
+    }
+    if (u.endsWith("api.llama.fi/protocols")) return new Response(JSON.stringify(list), { status: 200 });
+    if (u.endsWith("api.llama.fi/v2/chains")) return new Response(JSON.stringify([]), { status: 200 });
+    if (u.includes(`api.llama.fi/tvl/${detailSlug}`)) {
+      if (nowTvl === undefined) return new Response("nf", { status: 404 });
+      return new Response(JSON.stringify(nowTvl), { status: 200 });
+    }
+    if (u.includes(`api.llama.fi/protocol/${detailSlug}`)) {
+      if (detailStatus !== 200) return new Response("bad", { status: detailStatus });
+      return new Response(JSON.stringify(detail), { status: 200 });
+    }
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; resetTvlCache(); });
+}
+
+test("0.3.8: /tvl current figure is preferred over the history tail", async (t) => {
+  stubLlamaFull(t, {
+    list: [{ name: "Rocket Pool", slug: "rocket-pool", tvl: 5e8 }],
+    detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 5e8, date: 1700000000 }], currentChainTvls: { Ethereum: 5e8 } },
+    nowTvl: 6.2e8,
+  });
+  const out = await tvlLookup("Rocket Pool", null);
+  assert.equal(out.tvl_usd, 620000000);
+  assert.equal(out.global_tvl_usd, 620000000);
+  assert.ok(out.tvl_source?.includes("api.llama.fi/tvl/rocket-pool"));
+});
+
+test("0.3.8: missing or invalid /tvl falls back to the history tail", async (t) => {
+  stubLlamaFull(t, {
+    list: [{ name: "Rocket Pool", slug: "rocket-pool" }],
+    detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 5e8, date: 1700000000 }], currentChainTvls: { Ethereum: 5e8 } },
+    nowTvl: undefined, // 404
+  });
+  const out = await tvlLookup("Rocket Pool", null);
+  assert.equal(out.tvl_usd, 500000000);
+  assert.ok(!out.tvl_source);
+});
+
+test("0.3.8: lite catalogue failure falls back to marker logic without error", async (t) => {
+  stubLlamaFull(t, {
+    list: [{ name: "Aave V3", slug: "aave-v3", parentProtocol: "parent#aave" }],
+    detail: { name: "Aave", tvl: [{ totalLiquidityUSD: 1e9, date: 1700000000 }], currentChainTvls: { Ethereum: 1e9 } },
+    detailSlug: "aave",
+    lite: "fail",
+    nowTvl: undefined,
+  });
+  const out = await tvlLookup("Aave", null);
+  assert.equal(out.is_parent_protocol, true);
+  assert.equal(out.tvl_usd, 1000000000);
+});
+
+test("0.3.8: parent category sentence — shared category, largest listing, none", async (t) => {
+  // shared category across all children
+  stubLlamaFull(t, {
+    list: [
+      { name: "Aave V3", slug: "aave-v3", parentProtocol: "parent#aave", category: "Lending", tvl: 100 },
+      { name: "Aave V2", slug: "aave-v2", parentProtocol: "parent#aave", category: "Lending", tvl: 50 },
+    ],
+    detail: { name: "Aave", tvl: [{ totalLiquidityUSD: 1e9, date: 1 }], currentChainTvls: { Ethereum: 1e9 } },
+    detailSlug: "aave",
+    lite: [{ id: "parent#aave", name: "Aave" }],
+    nowTvl: undefined,
+  });
+  const out = await tvlLookup("Aave", null);
+  assert.match(out.answer, / It is listed under Lending\./);
+
+  // mixed categories -> largest listing named
+  stubLlamaFull(t, {
+    list: [
+      { name: "Aave V3", slug: "aave-v3", parentProtocol: "parent#aave", category: "Lending", tvl: 100 },
+      { name: "Aave Other", slug: "aave-other", parentProtocol: "parent#aave", category: "CDP", tvl: 50 },
+    ],
+    detail: { name: "Aave", tvl: [{ totalLiquidityUSD: 1e9, date: 1 }], currentChainTvls: { Ethereum: 1e9 } },
+    detailSlug: "aave",
+    lite: [{ id: "parent#aave", name: "Aave" }],
+    nowTvl: undefined,
+  });
+  const out2 = await tvlLookup("Aave", null);
+  assert.match(out2.answer, / Its largest listing, Aave V3, is categorised as Lending\./);
+
+  // no children -> no sentence
+  stubLlamaFull(t, {
+    list: [],
+    detail: { name: "Aave", tvl: [{ totalLiquidityUSD: 1e9, date: 1 }], currentChainTvls: { Ethereum: 1e9 } },
+    detailSlug: "aave",
+    lite: [{ id: "parent#aave", name: "Aave" }],
+    nowTvl: undefined,
+  });
+  const out3 = await tvlLookup("Aave", null);
+  assert.ok(!out3.answer.includes("listed under"));
+  assert.ok(!out3.answer.includes("largest listing"));
+});
+
+test("0.3.8: chain_not_listed is a decline with global_tvl_usd set and tvl_usd null", async (t) => {
+  stubLlamaFull(t, {
+    list: [{ name: "Rocket Pool", slug: "rocket-pool" }],
+    detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 5e8, date: 1 }], currentChainTvls: { Ethereum: 5e8 } },
+    nowTvl: undefined,
+  });
+  const out = await tvlLookup("Rocket Pool", "arbitrum");
+  assert.equal(out.status, "not_served");
+  assert.equal(out.verdict, "not_served");
+  assert.equal(out.tvl_usd, null);
+  assert.equal(out.global_tvl_usd, 500000000);
+  assert.equal(out.decline_reason, "chain_not_listed");
+  assert.equal(out.requested_chain, "arbitrum");
+  assert.match(out.answer, /lists no TVL for .* so no chain figure is returned rather than assuming zero/);
+});
+
+test("0.3.8: fuzzy match carries closest-listing echo, match field and 0.85 confidence", async (t) => {
+  stubLlamaFull(t, {
+    list: [{ name: "Lightning Network", slug: "lightning-network", tvl: 30 }],
+    detail: { name: "Lightning Network", tvl: [{ totalLiquidityUSD: 3e7, date: 1 }], currentChainTvls: { Bitcoin: 3e7 } },
+    detailSlug: "lightning-network",
+    lite: [],
+    nowTvl: undefined,
+  });
+  const out = await tvlLookup("lightning", null);
+  assert.equal(out.match, "closest_listing");
+  assert.equal(out.confidence, 0.85);
+  assert.match(out.answer, /lightning \(closest DefiLlama listing: Lightning Network\)/);
+});
+
+// --- Orca (spec 1g) ---
+function stubOrca(t, { orcaRows = null, orcaStatus = 200, geckoRows = [] }) {
+  resetTvlCache();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("api.orca.so")) {
+      if (orcaStatus !== 200) return new Response("err", { status: orcaStatus });
+      return new Response(JSON.stringify({ data: orcaRows || [] }), { status: 200 });
+    }
+    if (u.includes("geckoterminal")) {
+      return new Response(JSON.stringify({ data: geckoRows }), { status: 200 });
+    }
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; resetTvlCache(); });
+}
+
+const ORCA_ROW = (addr, symA, symB, feeRate, tickSpacing, tvl) => ({
+  address: addr,
+  feeRate,
+  tickSpacing,
+  tvlUsdc: String(tvl),
+  tokenA: { symbol: symA },
+  tokenB: { symbol: symB },
+});
+
+test("0.3.8: orca pool tier match answers from the Orca API", async (t) => {
+  stubOrca(t, {
+    orcaRows: [
+      ORCA_ROW("Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE", "SOL", "USDC", 400, 4, 15_062_181.3),
+      ORCA_ROW("otherpooladdress", "SOL", "USDC", 3000, 64, 99_000_000),
+    ],
+  });
+  const out = await tvlLookup("orca SOL/USDC 0.04% pool", null);
+  assert.equal(out.verdict, "verified");
+  assert.equal(out.pool_address, "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE");
+  assert.equal(out.tvl_usd, 15062181.3);
+  assert.equal(out.fee_tier_pct, 0.04);
+  assert.equal(out.tick_spacing, 4);
+  assert.equal(out.source, "https://api.orca.so/v2/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE");
+  assert.match(out.answer, /^The Orca SOL\/USDC 0\.04% pool \(Whirlpool Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE, tick spacing 4\) holds .* in total value locked according to Orca's pool API/);
+});
+
+test("0.3.8: orca no-tier ask takes the largest pool and states its tier", async (t) => {
+  stubOrca(t, {
+    orcaRows: [
+      ORCA_ROW("smallpool", "SOL", "USDC", 400, 4, 1_000),
+      ORCA_ROW("bigpool", "SOL", "USDC", 3000, 64, 5_000_000),
+    ],
+  });
+  const out = await tvlLookup("orca SOL/USDC pool", null);
+  assert.equal(out.pool_address, "bigpool");
+  assert.equal(out.fee_tier_pct, 0.3);
+});
+
+test("0.3.8: orca API failure falls through to GeckoTerminal", async (t) => {
+  stubOrca(t, {
+    orcaStatus: 500,
+    geckoRows: [{
+      id: "solana_geckopool",
+      attributes: { name: "SOL / USDC 0.04%", address: "geckopooladdr", reserve_in_usd: "15000000" },
+      relationships: { dex: { data: { id: "orca" } } },
+    }],
+  });
+  const out = await tvlLookup("orca SOL/USDC pool", null);
+  assert.equal(out.pool_address, "geckopooladdr");
+  assert.match(out.answer, /GeckoTerminal/);
+});
+
+test("0.3.8: orca wrong-tier-only falls through to GeckoTerminal", async (t) => {
+  stubOrca(t, {
+    orcaRows: [ORCA_ROW("orcaonly", "SOL", "USDC", 3000, 64, 5_000_000)], // only a 0.3% pool
+    geckoRows: [{
+      id: "solana_geckopool",
+      attributes: { name: "SOL / USDC 0.04%", address: "geckopooladdr", reserve_in_usd: "15000000" },
+      relationships: { dex: { data: { id: "orca" } } },
+    }],
+  });
+  const out = await tvlLookup("orca SOL/USDC 0.04% pool", null);
+  assert.equal(out.pool_address, "geckopooladdr");
+});
+
+// --- token native guard / ranking / labels / casing / chains ---
+
+test("0.3.8: native coin guard declines ETH, bitcoin, and scoped ETH on base", async (t) => {
+  for (const input of ["ETH", "bitcoin"]) {
+    const out = await tokenSupply(input, null);
+    assert.equal(out.status, "not_served", input);
+    assert.equal(out.decline_reason, "native_asset");
+    assert.equal(out.total_supply, null);
+  }
+  const eth = await tokenSupply("ETH", null);
+  assert.match(eth.answer, /ETH is the native coin of Ethereum, not an ERC-20 token/);
+  assert.match(eth.answer, /'WETH on ethereum'/);
+  const btc = await tokenSupply("BTC", null);
+  assert.match(btc.answer, /BTC is the native coin of Bitcoin/);
+  const scoped = await tokenSupply("ETH", "base");
+  assert.equal(scoped.status, "not_served");
+  assert.match(scoped.answer, /ETH is the native coin of Base/);
+});
+
+test("0.3.8: unscoped POL still resolves as an ERC-20 and 0x input is never guarded", async (t) => {
+  stubErc20Rpc(t, { supply: 10n ** 28n, decimals: 18 });
+  const pol = await tokenSupply("POL", null);
+  assert.equal(pol.status ?? "ok", "ok");
+  assert.notEqual(pol.total_supply, null);
+  // a 0x address named like nothing else must pass through to chain probing —
+  // the stub answers totalSupply for every chain so the multi-chain error proves no guard fired
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("nf", { status: 404 });
+  t.after(() => { globalThis.fetch = realFetch; });
+  try {
+    await tokenSupply("0x0000000000000000000000000000000000000001", null);
+  } catch (e) {
+    assert.ok(!/native coin/.test(e.message));
+  }
+});
+
+function stubBlockscoutMulti(t, byChain) {
+  const realFetch = globalThis.fetch;
+  const counts = {};
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url));
+    const host = u.host;
+    const chain =
+      host.includes("eth.blockscout") ? "ethereum" :
+      host.includes("base.blockscout") ? "base" :
+      host.includes("arbitrum.blockscout") ? "arbitrum" :
+      host.includes("polygon.blockscout") ? "polygon" :
+      host.includes("optimism") ? "optimism" : null;
+    if (chain) {
+      counts[chain] = (counts[chain] || 0) + 1;
+      const behavior = byChain[chain];
+      if (!behavior) return new Response("nf", { status: 404 });
+      if (behavior.failTimes && counts[chain] <= behavior.failTimes) {
+        return new Response("err", { status: 500 });
+      }
+      if (behavior.alwaysFail) return new Response("err", { status: 500 });
+      return new Response(JSON.stringify({ items: behavior.items || [] }), { status: 200 });
+    }
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  return counts;
+}
+
+const bsItem = (sym, holders, mcap, addr) => ({
+  type: "ERC-20", symbol: sym, name: sym, address_hash: addr || "0x" + "ab".repeat(20),
+  holders_count: holders, circulating_market_cap: mcap,
+});
+
+test("0.3.8: ranking — ethereum candidate wins over a bridged copy with a larger market cap", async (t) => {
+  stubBlockscoutMulti(t, {
+    ethereum: { items: [bsItem("FOOX", 3000, 1e6)] },
+    base: { items: [bsItem("FOOX", 9000, 5e9)] },
+  });
+  const out = await resolveTokenAcrossChains("FOOX");
+  assert.equal(out.chain, "ethereum");
+  assert.match(out.chainBasis, /resolved by indexer search to the market-priced Ethereum mainnet contract \(3000 holders\) — other tokens can share this symbol/);
+});
+
+test("0.3.8: ranking — a candidate without market cap never wins; most holders otherwise", async (t) => {
+  stubBlockscoutMulti(t, {
+    ethereum: { items: [] },
+    base: { items: [bsItem("FOOY", 90000, 0)] }, // no market cap -> disqualified
+    arbitrum: { items: [bsItem("FOOY", 500, 1e6)] },
+    polygon: { items: [bsItem("FOOY", 2000, 1e6)] },
+  });
+  const out = await resolveTokenAcrossChains("FOOY");
+  assert.equal(out.chain, "polygon"); // most holders among qualifiers
+  assert.match(out.chainBasis, /widest holder base \(2000 holders\); no qualifying Ethereum contract/);
+});
+
+test("0.3.8: ranking — ethereum indexer error after retries is a 503", async (t) => {
+  stubBlockscoutMulti(t, {
+    ethereum: { alwaysFail: true },
+    base: { items: [bsItem("FOOZ", 5000, 1e6)] },
+  });
+  await assert.rejects(() => resolveTokenAcrossChains("FOOZ"), (e) => {
+    assert.equal(e.http, 503);
+    assert.match(e.message, /token indexer for ethereum is unavailable/);
+    return true;
+  });
+});
+
+test("0.3.8: ranking — retry succeeds on a later attempt", async (t) => {
+  const counts = stubBlockscoutMulti(t, {
+    ethereum: { failTimes: 1, items: [bsItem("FOOR", 5000, 1e6)] },
+  });
+  const out = await resolveTokenAcrossChains("FOOR");
+  assert.equal(out.chain, "ethereum");
+  assert.ok((counts.ethereum || 0) >= 2, `expected a retry, got ${counts.ethereum}`);
+});
+
+test("0.3.8: label cleanup — trailing token/coin and leading the", async (t) => {
+  const { resolveTokenStatic, stripTokenLabelNoise } = await import("../src/token.mjs");
+  assert.equal(stripTokenLabelNoise("Uniswap token"), "Uniswap");
+  assert.equal(stripTokenLabelNoise("the uniswap"), "uniswap");
+  assert.equal(resolveTokenStatic("Uniswap token", "ethereum")?.symbol, "UNI");
+  assert.equal(resolveTokenStatic("Lido DAO Token", "ethereum")?.symbol, "LDO");
+  assert.equal(resolveTokenStatic("USD Coin", "base")?.symbol, "USDC"); // real names survive
+});
+
+test("0.3.8: on-chain symbol casing wins when it matches the resolved symbol", async (t) => {
+  // proper ABI encoding of the dynamic string "rsETH": offset, length, data
+  const str = "rsETH";
+  const hex = Buffer.from(str, "utf8").toString("hex");
+  const enc = "0x"
+    + (32).toString(16).padStart(64, "0")
+    + str.length.toString(16).padStart(64, "0")
+    + hex.padEnd(64, "0");
+  stubErc20Rpc(t, { supply: 10n ** 27n, decimals: 18, symbolHex: enc });
+  const out = await tokenSupply("RSETH", null);
+  assert.equal(out.token_symbol, "rsETH");
+  assert.match(out.answer, /total supply of rsETH/);
+});
+
+test("0.3.8: unsupported chain is a decline naming the served chains", async () => {
+  const out = await tokenSupply("USDC", "solana");
+  assert.equal(out.status, "not_served");
+  assert.equal(out.decline_reason, "unsupported_chain");
+  assert.match(out.answer, /solana.*not a chain this deployment serves/i);
+  assert.match(out.answer, /ethereum, base, polygon, arbitrum, optimism, bsc, avalanche/);
+});
+
+test("0.3.8: token answer uses the chain display name", async (t) => {
+  stubErc20Rpc(t, { supply: 10n ** 27n, decimals: 18 });
+  const out = await tokenSupply("UNI", null);
+  assert.match(out.answer, / on Ethereum is /);
+  assert.equal(out.chain, "ethereum"); // canonical id unchanged
+});
+
+// --- beacon validator decline ---
+
+function stubBeacon(t, behaviors) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("/eth/v1/beacon/headers/head")) return new Response("nf", { status: 404 });
+    if (!u.includes("/validators/")) return new Response("nf", { status: 404 });
+    const host = new URL(u).host;
+    const b = behaviors[host] || behaviors.default || { status: 404 };
+    if (b.timeout) throw new Error("the operation timed out");
+    if (b.status !== 200) return new Response("nf", { status: b.status });
+    return new Response(JSON.stringify(b.body), { status: 200 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+}
+
+test("0.3.8: validator 404 everywhere is a decline with null effective balance", async (t) => {
+  stubBeacon(t, { default: { status: 404 } });
+  const out = await validatorPerformance("99999999", { chain: "ethereum" });
+  assert.equal(out.status, "not_served");
+  assert.equal(out.verdict, "not_served");
+  assert.equal(out.validator_index, 99999999);
+  assert.equal(out.effective_balance, null);
+  assert.equal(out.status_detail, "not_found");
+  assert.equal(out.answer, "Validator 99999999 was not found in the Ethereum beacon state: no validator has that index. Effective balance is unknown (null), not zero.");
+});
+
+test("0.3.8: validator one 404 + one timeout stays an error", async (t) => {
+  stubBeacon(t, {
+    "ethereum-beacon-api.publicnode.com": { status: 404 },
+    "lodestar-mainnet.chainsafe.io": { timeout: true },
+  });
+  await assert.rejects(() => validatorPerformance("99999999", { chain: "ethereum" }));
+});
+
+// --- 0.3.8 rework round (A1-A5) ---
+
+test("0.3.8r: echo uses the cleaned query, not the raw ask (A1)", async (t) => {
+  const detail = { name: "Aave", tvl: [{ totalLiquidityUSD: 1e9, date: 1 }], currentChainTvls: { Ethereum: 1e9 } };
+  for (const ask of ["TVL of Aave", "Aave's TVL"]) {
+    stubLlamaFull(t, {
+      list: [{ name: "Aave V3", slug: "aave-v3", parentProtocol: "parent#aave" }],
+      detail, detailSlug: "aave", lite: [{ id: "parent#aave", name: "Aave" }], nowTvl: undefined,
+    });
+    const out = await tvlLookup(ask, null);
+    assert.match(out.answer, /^Aave has a total value locked/, `${ask}: ${out.answer.slice(0, 80)}`);
+    assert.equal(out.requested, ask); // raw ask preserved in requested
+    assert.ok(!out.answer.includes("listed on DefiLlama as"), "no echo decoration when names match");
+  }
+});
+
+test("0.3.8r: cleaned generic suffix still echoes when it differs from canonical (A1)", async (t) => {
+  stubLlamaFull(t, {
+    list: [{ name: "Uniswap V3", slug: "uniswap-v3", parentProtocol: "parent#uniswap" }],
+    detail: { name: "Uniswap", tvl: [{ totalLiquidityUSD: 2e9, date: 1 }], currentChainTvls: { Ethereum: 2e9 } },
+    detailSlug: "uniswap", lite: [{ id: "parent#uniswap", name: "Uniswap" }], nowTvl: undefined,
+  });
+  const out = await tvlLookup("the Uniswap protocol", null);
+  assert.match(out.answer, /^Uniswap has a total value locked/, out.answer.slice(0, 90));
+});
+
+test("0.3.8r: chain-scoped echo uses the cleaned protocol name (A1)", async (t) => {
+  stubLlamaFull(t, {
+    list: [{ name: "Aave V3", slug: "aave-v3", parentProtocol: "parent#aave" }],
+    detail: { name: "Aave V3", tvl: [{ totalLiquidityUSD: 1e9, date: 1 }], currentChainTvls: { Ethereum: 8e8, Arbitrum: 2e8 } },
+    detailSlug: "aave-v3", lite: [{ id: "parent#aave", name: "Aave" }], nowTvl: undefined,
+  });
+  const out = await tvlLookup("Aave V3 protocol on Ethereum", null);
+  assert.match(out.answer, /^Aave V3 has a total value locked \(TVL\) of .* on Ethereum/, out.answer.slice(0, 120));
+});
+
+test("0.3.8r: evidence hash covers the reported figure (A2)", async (t) => {
+  stubLlamaFull(t, {
+    list: [{ name: "Rocket Pool", slug: "rocket-pool" }],
+    detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 5e8, date: 1 }], currentChainTvls: { Ethereum: 5e8 } },
+    nowTvl: 6.2e8,
+  });
+  const out = await tvlLookup("Rocket Pool", null);
+  const { evidenceHash: eh } = await import("../src/rpc.mjs");
+  // recompute: the hash input includes the actual global figure and its source
+  const expect = eh({ slug: "rocket-pool", name: "Rocket Pool", globalTvlUsd: 620000000, tvlSource: "https://api.llama.fi/tvl/rocket-pool", tvlTail: { totalLiquidityUSD: 5e8, date: 1 }, cleanChainTvls: { Ethereum: 5e8 }, chain: null });
+  assert.equal(out.evidence_sha256, expect);
+});
+
+test("0.3.8r: dynamic resolution field and confidence 0.85 when unscoped (A3)", async (t) => {
+  // stub blockscout so only a dynamic ethereum hit exists, plus RPC reads
+  const realFetch = globalThis.fetch;
+  const word = (n) => "0x" + n.toString(16).padStart(64, "0");
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    const body = JSON.parse(init?.body || "{}");
+    const mk = (result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+    if (body.method === "eth_blockNumber") return mk("0x100");
+    if (body.method === "eth_call") {
+      const data = body.params?.[0]?.data || "";
+      if (data.startsWith("0x18160ddd")) return mk(word(10n ** 27n));
+      if (data.startsWith("0x313ce567")) return mk(word(18n));
+      if (data.startsWith("0x95d89b41")) return mk("0x");
+    }
+    if (u.includes("eth.blockscout.com")) {
+      return new Response(JSON.stringify({ items: [{ type: "ERC-20", symbol: "DYNX", name: "DYNX", address_hash: "0x" + "cd".repeat(20), holders_count: 5000, circulating_market_cap: 1e6 }] }), { status: 200 });
+    }
+    if (u.includes("blockscout") || u.includes("optimism")) return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const out = await tokenSupply("DYNX", null);
+  assert.equal(out.resolution, "dynamic_indexer");
+  assert.equal(out.confidence, 0.85);
+  assert.match(out.answer, /resolved by indexer search|no chain named/);
+});
+
+test("0.3.8r: static registry resolution field (A3)", async (t) => {
+  stubErc20Rpc(t, { supply: 10n ** 27n, decimals: 18 });
+  const out = await tokenSupply("UNI", null);
+  assert.equal(out.resolution, "static_registry");
+  assert.equal(out.confidence, 1.0);
+});
+
+test("0.3.8r: unpriced chain-scoped indexer match is declined (A4)", async (t) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("base.blockscout.com")) {
+      return new Response(JSON.stringify({ items: [{ type: "ERC-20", symbol: "STORJ", name: "STORJPROTOCOL", address_hash: "0x18FE1524d91d83728fA407247E37699E3BeE7f37", holders_count: 156, circulating_market_cap: 0 }] }), { status: 200 });
+    }
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const out = await tokenSupply("STORJ", "base");
+  assert.equal(out.status, "not_served");
+  assert.equal(out.decline_reason, "unpriced_match");
+  assert.match(out.answer, /exists on Base at 0x18FE1524d91d83728fA407247E37699E3BeE7f37 \(156 holders\) but carries no market price/);
+  assert.match(out.answer, /Pass the 0x contract address/);
+});
+
+test("0.3.8r: priced candidates order ahead of unpriced ones (A4)", async (t) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("eth.blockscout.com")) {
+      return new Response(JSON.stringify({ items: [
+        { type: "ERC-20", symbol: "PRX", name: "PRX", address_hash: "0x" + "aa".repeat(20), holders_count: 99999, circulating_market_cap: 0 },
+        { type: "ERC-20", symbol: "PRX", name: "PRX", address_hash: "0x" + "bb".repeat(20), holders_count: 100, circulating_market_cap: 5e5 },
+      ] }), { status: 200 });
+    }
+    if (u.includes("blockscout") || u.includes("optimism")) return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    return new Response("nf", { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const hit = await resolveTokenAcrossChains("PRX");
+  assert.equal(hit.address, "0x" + "bb".repeat(20)); // priced beats holder count
+  assert.equal(hit.priced, true);
+});
+
+test("0.3.8r: validator pubkey not-found wording (A5)", async (t) => {
+  stubBeacon(t, { default: { status: 404 } });
+  const pk = "0x" + "ef".repeat(48);
+  const out = await validatorPerformance(pk, { chain: "ethereum" });
+  assert.equal(out.status, "not_served");
+  assert.match(out.answer, /no validator has that public key\. Effective balance is unknown \(null\), not zero\./);
 });

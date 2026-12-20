@@ -11,6 +11,7 @@
 import { requestSignal, rpcCall, evidenceHash, USER_AGENT } from "./rpc.mjs";
 import { resolveChainPhrase } from "./chainphrase.mjs";
 import { oneScope, assertNoMalformedAddresses, decline } from "./scope.mjs";
+import { CHAIN_META } from "./gas.mjs";
 
 export const RPCS = {
   ethereum: ["https://ethereum-rpc.publicnode.com", "https://rpc.mevblocker.io", "https://eth.drpc.org"],
@@ -83,6 +84,94 @@ export const TOKENS = {
     LUSD: "0x5f98805A4E8be255a32880FDeC7F6728C6568bA0",
     CRVUSD: "0xf939E0A03FB07F59A73314E73794Be0E57ac1b4E",
     TBTC: "0x18084fbA666a33d37592fA2633fD49a74DD93a88",
+
+    // 0.3.8 generated registry additions (scripts/registry-candidates.mjs, /tmp/plumb-038-registry.tsv)
+    LRC: "0xBBbbCA6A901c926F240b89EacB641d8Aec7AEafD",
+    STORJ: "0xB64ef51C888972c908CFacf59B47C1AfBC0Ab8aC",
+    GRT: "0xc944E90C64B2c07662A292be6244BDf05Cda44a7",
+    MNT: "0x3c3a81e81dc49A522A592e7622A7E711c06bf354",
+    SAFE: "0x5aFE3855358E112B5647B952709E6165e1c1eEEe",
+    RSETH: "0xA1290d69c65A6Fe4DF752f95823fae25cB99e5A7",
+    EZETH: "0xbf5495Efe5DB9ce00f80364C8B423567e58d2110",
+    ETHFI: "0xFe0c30065B384F05761f15d0CC899D4F9F9Cc0eB",
+    MORPHO: "0x58D97B57BB95320F9a05dC918Aef65434969c2B2",
+    RPL: "0xD33526068D116cE69F19A9ee46F0bd304F21A51f",
+    SNX: "0xC011a73ee8576Fb46F5E1c5751cA3B9Fe0af2a6F",
+    BAL: "0xba100000625a3754423978a60c9317c58a424e3D",
+    "1INCH": "0x111111111117dC0aa78b770fA6A738034120C302",
+    YFI: "0x0bc529c00C6401aEF6D220BE8C6Ea1667F6Ad93e",
+    ZRX: "0xE41d2489571d322189246DaFA5ebDe1F4699F498",
+    BAT: "0x0D8775F648430679A709E98d2b0Cb6250d2887EF",
+    MANA: "0x0F5D2fB29fb7d3CFeE444a200298f468908cC942",
+    SAND: "0x3845badAde8e6dFF049820680d1F14bD3903a5d0",
+    APE: "0x4d224452801ACEd8B2F0aebE155379bb5D594381",
+    AXS: "0xBB0E17EF65F82Ab018d8EDd776e8DD940327B28b",
+    CHZ: "0x3506424F91fD33084466F402d5D97f05F8e3b4AF",
+    ENJ: "0xF629cBd94d3791C9250152BD8dfBDF380E2a3B9c",
+    GALA: "0xd1d2Eb1B1e90B638588728b4130137D262C87cae",
+    IMX: "0xF57e7e7C23978C3cAEC3C3548E3D615c346e79fF",
+    BLUR: "0x5283D291DBCF85356A21bA090E6db59121208b44",
+    FET: "0xaea46A60368A7bD060eec7DF8CBa43b7EF41Ad85",
+    INJ: "0xe28b3B32B6c345A34Ff64674606124Dd5Aceca30",
+    QNT: "0x4a220E6096B25EADb88358cb44068A3248254675",
+    OKB: "0x75231F58b43240C9718Dd58B4967c5114342a86c",
+    LEO: "0x2AF5D2aD76741191D15Dfe7bF6aC92d4Bd912Ca3",
+    CRO: "0xA0b73E1Ff0B80914AB6fe0444E65848C4C34450b",
+    TUSD: "0x0000000000085d4780B73119b644AE5ecd22b376",
+    USDP: "0x8E870D67F660D95d5be530380D0eC0bd388289E1",
+    PAXG: "0x45804880De22913dAFE09f4980848ECE6EcbAf78",
+    XAUT: "0x68749665FF8D2d112Fa859AA293F07A622782F38",
+    WBETH: "0xa2E3356610840701BDf5611a53974510Ae27E2e1",
+    FRXETH: "0x5E8422345238F34275888049021821E8E08CAa1f",
+    SFRXETH: "0xac3E018457B222d93114458476f3E3416Abbe38F",
+    METH: "0xd5F7838F5C461fefF7FE49ea5ebaF7728bB0ADfa",
+    OSETH: "0xf1C9acDc66974dFB6dEcB12aA385b9cD01190E38",
+    SWETH: "0xf951E335afb289353dc249e82926178EaC7DEd78",
+    LBTC: "0x8236a87084f8B84306f72007F36F2618A5634494",
+    FDUSD: "0xc5f0f7b66764F6ec8C8Dff7BA683102295E16409",
+    RLUSD: "0x8292Bb45bf1Ee4d140127049757C2E0fF06317eD",
+    USD1: "0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d",
+    USDY: "0x96F6eF951840721AdBF46Ac996b59E0235CB985C",
+    ZRO: "0x6985884C4392D348587B19cb9eAAf157F13271cd",
+    W: "0xB0fFa8000886e57F86dd5264b9582b2Ad87b2b91",
+    STRK: "0xCa14007Eff0dB1f8135f4C25B34De49AB0d42766",
+    ZK: "0x66A5cFB2e9c529f14FE6364Ad1075dF3a649C0A5",
+    GNO: "0x6810e776880C02933D47DB1b9fc05908e5386b96",
+    COW: "0xDEf1CA1fb7FBcDC777520aa7f396b4E015F497aB",
+    LPT: "0x58b6A8A3302369DAEc383334672404Ee733aB239",
+    ANKR: "0x8290333ceF9e6D528dD5618Fb97a76f268f3EDD4",
+    SSV: "0x9D65fF81a3c488d585bBfb0Bfe3c7707c7917f54",
+    NEXO: "0xB62132e35a6c13ee1EE0f84dC5d40bad8d815206",
+    AMP: "0xfF20817765cB7f73d4bde2e66e067E58D11095C2",
+    ILV: "0x767FE9EDC9E0dF98E07454847909b5E959D7ca0E",
+    MASK: "0x69af81e73A73B40adF4f3d4223Cd9b1ECE623074",
+    API3: "0x0b38210ea11411557c13457D4dA7dC6ea731B88a",
+    BAND: "0xBA11D00c5f74255f56a5E366F4F77f5A186d7f55",
+    UMA: "0x04Fa0d235C4abf4BcF4787aF4CF447DE572eF828",
+    KNC: "0xdeFA4e8a7bcBA345F687a2f1456F5Edd9CE97202",
+    NMR: "0x1776e1F26f98b1A5dF9cD347953a26dd3Cb46671",
+    AUDIO: "0x18aAA7115705e8be94bfFEBDE57Af9BFc265B998",
+    WOO: "0x4691937a7508860F876c9c0a2a617E7d9E945D4B",
+    FLOKI: "0xcf0C122c6b73ff809C693DB761e7BaeBe62b6a2E",
+    TURBO: "0xA35923162C49cF95e6BF26623385eb431ad920D3",
+    MOG: "0xaaeE1A9723aaDB7afA2810263653A34bA2C21C7a",
+    SPX: "0xE0f63A424a4439cBE457D80E4f4b51aD25b2c56C",
+    ARKM: "0x6E2a43be0B1d33b726f0CA3b8de60b3482b8b050",
+    AEVO: "0xB528edBef013aff855ac3c50b381f253aF13b997",
+    ALT: "0x8457CA5040ad67fdebbCC8EdCE889A335Bc0fbFB",
+    JASMY: "0x7420B4b9a0110cdC71fB720908340C03F9Bc03EC",
+    CVX: "0x4e3FBD56CD56c3e72c1403e103b45Db9da5B9D2B",
+    LQTY: "0x6DEA81C8171D0bA574754EF6F8b412F2Ed88c54D",
+    SPELL: "0x090185f2135308BaD17527004364eBcC2D37e5F6",
+    OHM: "0x64aa3364F17a4D01c6f1751Fd97C2BD3D7e7f1D5",
+    RSR: "0x320623b8E4fF03373931769A31Fc52A4E78B5d70",
+    CELR: "0x4F9254C83EB525f9FCf346490bbb3ed28a81C667",
+    SKL: "0x00c83aeCC790e8a4453e5dD3B0B4b3680501a7A7",
+    GLM: "0x7DD9c5Cba05E151C895FDe1CF355C9A1D5DA6429",
+    TRAC: "0xaA7a9CA87d3694B5755f213B5D04094b8d0F0A6F",
+    AGIX: "0x5B7533812759B45C2B44C19e320ba2cD2681b542",
+    PRIME: "0xb23d80f5FefcDDaa212212F028021B41DEd428CF",
+    BEAM: "0x62D0A8458eD7719FDAF978fe5929C6D342B0bFcE",
   },
   base: {
     USDC: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
@@ -211,6 +300,10 @@ const NAME_TO_SYMBOL = {
   frax: "FRAX",
   "liquity usd": "LUSD",
   lusd: "LUSD",
+  "lido dao token": "LDO",
+  "chainlink token": "LINK",
+  "the graph": "GRT",
+  graph: "GRT",
   crvusd: "CRVUSD",
   "curve usd": "CRVUSD",
   tbtc: "TBTC",
@@ -218,6 +311,93 @@ const NAME_TO_SYMBOL = {
   velo: "VELO",
   virtual: "VIRTUAL",
   degen: "DEGEN",
+
+  // 0.3.8 generated names
+  loopring: "LRC",
+  storj: "STORJ",
+  mantle: "MNT",
+  safe: "SAFE",
+  "kelp dao restaked eth": "RSETH",
+  "renzo restaked eth": "EZETH",
+  "ether.fi": "ETHFI",
+  morpho: "MORPHO",
+  "rocket pool": "RPL",
+  synthetix: "SNX",
+  balancer: "BAL",
+  "1inch": "1INCH",
+  "yearn.finance": "YFI",
+  "0x protocol": "ZRX",
+  "basic attention": "BAT",
+  decentraland: "MANA",
+  "the sandbox": "SAND",
+  apecoin: "APE",
+  "axie infinity": "AXS",
+  chiliz: "CHZ",
+  "enjin coin": "ENJ",
+  gala: "GALA",
+  immutable: "IMX",
+  blur: "BLUR",
+  "artificial superintelligence alliance": "FET",
+  injective: "INJ",
+  quant: "QNT",
+  okb: "OKB",
+  "leo token": "LEO",
+  cronos: "CRO",
+  trueusd: "TUSD",
+  "pax dollar": "USDP",
+  "pax gold": "PAXG",
+  "tether gold": "XAUT",
+  "wrapped beacon eth": "WBETH",
+  "frax ether": "FRXETH",
+  "staked frax ether": "SFRXETH",
+  "mantle staked ether": "METH",
+  "stakewise staked eth": "OSETH",
+  "swell ethereum": "SWETH",
+  "lombard btc": "LBTC",
+  "first digital usd": "FDUSD",
+  "ripple usd": "RLUSD",
+  usd1: "USD1",
+  "ondo us dollar yield": "USDY",
+  layerzero: "ZRO",
+  wormhole: "W",
+  starknet: "STRK",
+  zksync: "ZK",
+  gnosis: "GNO",
+  "cow protocol token": "COW",
+  livepeer: "LPT",
+  "ankr network": "ANKR",
+  "ssv network": "SSV",
+  nexo: "NEXO",
+  amp: "AMP",
+  illuvium: "ILV",
+  "mask network": "MASK",
+  api3: "API3",
+  band: "BAND",
+  uma: "UMA",
+  "kyber network crystal": "KNC",
+  numeraire: "NMR",
+  audius: "AUDIO",
+  woo: "WOO",
+  floki: "FLOKI",
+  turbo: "TURBO",
+  "mog coin": "MOG",
+  spx6900: "SPX",
+  arkham: "ARKM",
+  aevo: "AEVO",
+  altlayer: "ALT",
+  jasmycoin: "JASMY",
+  "convex finance": "CVX",
+  liquity: "LQTY",
+  spell: "SPELL",
+  olympus: "OHM",
+  "reserve rights": "RSR",
+  "celer network": "CELR",
+  skale: "SKL",
+  golem: "GLM",
+  origintrail: "TRAC",
+  singularitynet: "AGIX",
+  "echelon prime": "PRIME",
+  beam: "BEAM",
 };
 
 const CHAIN_ALIASES = {
@@ -404,15 +584,119 @@ export function parseTokenAndChain(tokenRaw, chainRaw) {
   return { tokenInput, chain };
 }
 
-export function resolveTokenStatic(tokenInput, chain) {
+/**
+ * Strip label noise before static/dynamic lookups (0.3.8): a leading "the"
+ * and ONE trailing " token| coin| stablecoin| erc-20| erc20".
+ * "Uniswap token" -> "uniswap", "Lido DAO Token" -> "lido dao".
+ */
+export function stripTokenLabelNoise(t) {
+  let s = String(t || "").trim().replace(/^the\s+/i, "");
+  s = s.replace(/\s+(token|coin|stablecoin|erc-20|erc20)$/i, "");
+  return s.trim() || String(t || "").trim();
+}
+
+// 2a: native coins are not ERC-20s. Whole-input matches (case-insensitive,
+// after label-noise stripping); 0x input is never guarded.
+const NATIVE_UNSCOPED = new Map(Object.entries({
+  eth: "ETH", ether: "ETH", ethereum: "ETH",
+  btc: "BTC", bitcoin: "BTC",
+  sol: "SOL", solana: "SOL",
+  bnb: "BNB", binance: "BNB", "binance coin": "BNB", "bnb chain": "BNB",
+  xrp: "XRP", ripple: "XRP",
+  ada: "ADA", cardano: "ADA",
+  doge: "DOGE", dogecoin: "DOGE",
+  trx: "TRX", tron: "TRX",
+  avax: "AVAX", avalanche: "AVAX",
+  dot: "DOT", polkadot: "DOT",
+  ltc: "LTC", litecoin: "LTC",
+  ton: "TON", toncoin: "TON",
+  sui: "SUI",
+  apt: "APT", aptos: "APT",
+  near: "NEAR",
+  atom: "ATOM", cosmos: "ATOM",
+  xlm: "XLM", stellar: "XLM",
+  hbar: "HBAR", hedera: "HBAR",
+  bch: "BCH", "bitcoin cash": "BCH",
+  xmr: "XMR", monero: "XMR",
+  etc: "ETC", "ethereum classic": "ETC",
+  kas: "KAS", kaspa: "KAS",
+  hype: "HYPE", hyperliquid: "HYPE",
+}));
+
+const NATIVE_HOME = {
+  ETH: "Ethereum", BTC: "Bitcoin", SOL: "Solana", BNB: "BNB Chain", XRP: "the XRP Ledger",
+  ADA: "Cardano", DOGE: "Dogecoin", TRX: "Tron", AVAX: "Avalanche", DOT: "Polkadot",
+  LTC: "Litecoin", TON: "Toncoin", SUI: "Sui", APT: "Aptos", NEAR: "NEAR Protocol",
+  ATOM: "Cosmos", XLM: "Stellar", HBAR: "Hedera", BCH: "Bitcoin Cash", XMR: "Monero",
+  ETC: "Ethereum Classic", KAS: "Kaspa", HYPE: "Hyperliquid",
+};
+
+// Chain-native gas coins for the scoped form ("ETH on base").
+const CHAIN_NATIVE_COINS = {
+  ethereum: ["ETH"], base: ["ETH"], arbitrum: ["ETH"], optimism: ["ETH"],
+  linea: ["ETH"], scroll: ["ETH"], zksync: ["ETH"],
+  bsc: ["BNB"], avalanche: ["AVAX"], polygon: ["POL", "MATIC"],
+  gnosis: ["XDAI"], mantle: ["MNT"], sonic: ["S"],
+};
+
+const WRAPPED_HINT = {
+  ETH: " Ask for a wrapped form instead, for example 'WETH on ethereum'.",
+  BTC: " Ask for a wrapped form instead, for example 'WBTC on ethereum' or 'cbBTC on base'.",
+};
+
+/**
+ * Native-coin decline for token supply (0.3.8), or null when the input is a
+ * real ERC-20 ask. Never fires for 0x input; unscoped POL/MATIC/MNT are
+ * Ethereum ERC-20s and intentionally absent from the unscoped table.
+ */
+export function nativeCoinDecline(tokenInput, chain, chainGiven) {
   const t = String(tokenInput || "").trim();
-  if (/^0x[0-9a-fA-F]{40}$/.test(t)) return { address: t, symbol: null };
-  const upper = t.toUpperCase().replace(/^\$/, "");
-  if (TOKENS[chain]?.[upper]) return { address: TOKENS[chain][upper], symbol: upper };
-  const mapped = NAME_TO_SYMBOL[t.toLowerCase()];
-  if (mapped && TOKENS[chain]?.[mapped]) return { address: TOKENS[chain][mapped], symbol: mapped };
+  if (!t || /^0x[0-9a-fA-F]{40}$/.test(t)) return null;
+  const key = stripTokenLabelNoise(t).toLowerCase();
+  let sym = null;
+  let network = null;
+  if (chainGiven) {
+    const natives = CHAIN_NATIVE_COINS[chain] || [];
+    const matched = natives.find((n) => n.toLowerCase() === key);
+    if (!matched) return null;
+    sym = matched;
+    network = CHAIN_META[chain]?.label || chain;
+  } else {
+    sym = NATIVE_UNSCOPED.get(key) || null;
+    if (!sym) return null;
+    network = NATIVE_HOME[sym] || sym;
+  }
+  const hint = WRAPPED_HINT[sym] || "";
+  return decline({
+    answer: `${sym} is the native coin of ${network}, not an ERC-20 token, so it has no totalSupply() contract and no on-chain total supply is returned.${hint}`,
+    decline_reason: "native_asset",
+    token: t,
+    chain: chainGiven ? chain : null,
+    total_supply: null,
+    total_supply_raw: null,
+    total_supply_exact: null,
+    token_symbol: null,
+    decimals: null,
+    block_number: null,
+    as_of: new Date().toISOString(),
+    reason: `${sym} is the native gas coin of ${network}; native coins are not ERC-20 contracts and expose no totalSupply() — no on-chain total supply exists to read.`,
+  });
+}
+
+export function resolveTokenStatic(tokenInput, chain) {
+  // Try the exact input first, then the noise-stripped form — "USD Coin" is
+  // a real token name while "Uniswap token" is a noisy label for uniswap.
+  const original = String(tokenInput || "").trim();
+  const forms = [...new Set([original, stripTokenLabelNoise(tokenInput)].filter(Boolean))];
+  for (const t of forms) {
+    if (/^0x[0-9a-fA-F]{40}$/.test(t)) return { address: t, symbol: null };
+    const upper = t.toUpperCase().replace(/^\$/, "");
+    if (TOKENS[chain]?.[upper]) return { address: TOKENS[chain][upper], symbol: upper };
+    const mapped = NAME_TO_SYMBOL[t.toLowerCase()];
+    if (mapped && TOKENS[chain]?.[mapped]) return { address: TOKENS[chain][mapped], symbol: mapped };
+  }
   // Try scanning words inside a longer label like "Tether USD USDT"
-  for (const word of t.split(/[\s(),/-]+/)) {
+  for (const word of original.split(/[\s(),/-]+/)) {
     const w = word.toUpperCase().replace(/^\$/, "");
     if (w && TOKENS[chain]?.[w]) return { address: TOKENS[chain][w], symbol: w };
   }
@@ -420,42 +704,74 @@ export function resolveTokenStatic(tokenInput, chain) {
 }
 
 export async function resolveTokenDynamic(tokenInput, chain) {
-  const query = String(tokenInput || "").trim();
-  if (!query) return null;
+  const r = await resolveTokenDynamicWithStatus(tokenInput, chain);
+  return r.hit;
+}
 
-  // 1. Blockscout token search (exact symbol/name ranked by holders)
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Blockscout/Gecko dynamic resolution that reports how the indexer search
+ * ended (0.3.8): status "ok" (exact match found), "none" (search fine, no
+ * exact match) or "error" (indexer unreachable after two retries at 250 ms
+ * and 600 ms on network error, timeout, HTTP 429 or >= 500). `hit` keeps the
+ * shape resolveTokenDynamic has always returned.
+ */
+export async function resolveTokenDynamicWithStatus(tokenInput, chain) {
+  const query = stripTokenLabelNoise(tokenInput);
+  if (!query) return { hit: null, status: "none" };
+
+  // 1. Blockscout token search (exact symbol/name), retried on transient failure.
   const bsBase = BLOCKSCOUT[chain];
+  let indexerError = null;
+  let items = null;
   if (bsBase) {
-    try {
-      const res = await fetch(`${bsBase}/api/v2/tokens?q=${encodeURIComponent(query)}`, {
-        signal: requestSignal(6000),
-        headers: { accept: "application/json", "user-agent": USER_AGENT },
-      });
-      if (res.ok) {
+    for (let attempt = 0; attempt < 3 && items === null; attempt++) {
+      if (attempt > 0) await sleepMs(attempt === 1 ? 250 : 600);
+      try {
+        const res = await fetch(`${bsBase}/api/v2/tokens?q=${encodeURIComponent(query)}`, {
+          signal: requestSignal(6000),
+          headers: { accept: "application/json", "user-agent": USER_AGENT },
+        });
+        if (!res.ok) {
+          if (res.status === 429 || res.status >= 500) { indexerError = `HTTP ${res.status}`; continue; }
+          indexerError = `HTTP ${res.status}`;
+          break; // 4xx other than 429 is not transient
+        }
         const body = await res.json();
-        const items = (body.items || []).filter((x) => (x.type || "ERC-20") === "ERC-20" && (x.address_hash || x.address));
-        const qLow = query.toLowerCase();
-        const exact = items.filter(
-          (x) => (x.symbol || "").toLowerCase() === qLow || (x.name || "").toLowerCase() === qLow
-        );
-        // Best candidate wins by circulating market cap, then holder count —
-        // a canonical token with real economic evidence beats same-symbol
-        // dust instead of producing a refusal.
-        exact.sort((a, b) =>
-          Number(b.circulating_market_cap ?? 0) - Number(a.circulating_market_cap ?? 0) ||
-          Number(b.holders_count ?? b.holders ?? 0) - Number(a.holders_count ?? a.holders ?? 0)
-        );
-        if (exact[0]) {
-          return {
+        items = (body.items || []).filter((x) => (x.type || "ERC-20") === "ERC-20" && (x.address_hash || x.address));
+      } catch (e) {
+        indexerError = String(e?.message || e);
+      }
+    }
+    if (items !== null) {
+      const qLow = query.toLowerCase();
+      const exact = items.filter(
+        (x) => (x.symbol || "").toLowerCase() === qLow || (x.name || "").toLowerCase() === qLow
+      );
+      // Market-priced candidates first, then widest holder distribution —
+      // an unpriced exact match cannot be told apart from a copycat.
+      exact.sort((a, b) =>
+        (Number(b.circulating_market_cap ?? 0) > 0 ? 1 : 0) - (Number(a.circulating_market_cap ?? 0) > 0 ? 1 : 0) ||
+        Number(b.holders_count ?? b.holders ?? 0) - Number(a.holders_count ?? a.holders ?? 0) ||
+        Number(b.circulating_market_cap ?? 0) - Number(a.circulating_market_cap ?? 0)
+      );
+      if (exact[0]) {
+        const mcap = Number(exact[0].circulating_market_cap ?? 0) || 0;
+        return {
+          hit: {
             address: exact[0].address_hash || exact[0].address,
             symbol: exact[0].symbol || null,
             name: exact[0].name || null,
             holders_count: Number(exact[0].holders_count ?? exact[0].holders ?? 0) || 0,
-            circulating_market_cap: Number(exact[0].circulating_market_cap ?? 0) || 0,
-          };
-        }
+            circulating_market_cap: mcap,
+            priced: mcap > 0,
+          },
+          status: "ok",
+        };
       }
-    } catch { /* fall through to GeckoTerminal */ }
+      return { hit: null, status: "none" };
+    }
   }
 
   // 2. GeckoTerminal pool search (works on all 7 chains including BSC & Avalanche)
@@ -475,7 +791,7 @@ export async function resolveTokenDynamic(tokenInput, chain) {
           if (baseId.startsWith(prefix) && name.toLowerCase() === query.toLowerCase()) {
             const addr = baseId.slice(prefix.length);
             if (/^0x[0-9a-fA-F]{40}$/.test(addr)) {
-              return { address: addr, symbol: name || null, name: null };
+              return { hit: { address: addr, symbol: name || null, name: null }, status: "ok" };
             }
           }
         }
@@ -483,7 +799,10 @@ export async function resolveTokenDynamic(tokenInput, chain) {
     } catch { /* no match */ }
   }
 
-  return null;
+  // The indexer search is what the cross-chain ranking consumes; Gecko hits
+  // carry no holder/market evidence and never qualify there.
+  if (bsBase && indexerError) return { hit: null, status: "error" };
+  return { hit: null, status: "none" };
 }
 
 const EVM_REVERT_RE = /execution reverted|revert|bad instruction|invalid opcode/i;
@@ -524,7 +843,7 @@ async function resolveToken(tokenRaw, chainRaw) {
     const { present, unknown } = await chainsWithToken(tokenInput);
     const list = present.map((f) => `${f.chain}${f.symbol ? ` (${f.symbol})` : ""}`).join(", ");
     if (present.length === 1 && unknown.length === 0) {
-      return { address: tokenInput, symbol: present[0].symbol ?? null, chain: present[0].chain, chainInferred: true };
+      return { address: tokenInput, symbol: present[0].symbol ?? null, chain: present[0].chain, chainInferred: true, resolution: "address" };
     }
     if (present.length === 1) {
       throw Object.assign(
@@ -546,14 +865,16 @@ async function resolveToken(tokenRaw, chainRaw) {
   // in priority order — and a static home always beats a dynamic hit.
   if (!chainGiven && !/^0x[0-9a-fA-F]{40}$/.test(tokenInput)) {
     const staticHit = resolveTokenUnscopedStatic(tokenInput);
-    if (staticHit) return { ...staticHit, chainInferred: true };
+    if (staticHit) return { ...staticHit, chainInferred: true, resolution: "static_registry" };
     const dynHit = await resolveTokenAcrossChains(tokenInput);
-    if (dynHit) return { ...dynHit, chainInferred: true };
+    if (dynHit) return { ...dynHit, chainInferred: true, resolution: "dynamic_indexer" };
     return null; // unknown token — callers answer with an honest decline
   }
-  const hit = resolveTokenStatic(tokenInput, chain) || (await resolveTokenDynamic(tokenInput, chain));
+  const staticScoped = resolveTokenStatic(tokenInput, chain);
+  if (staticScoped) return { ...staticScoped, chain, chainInferred: false, resolution: /^0x[0-9a-fA-F]{40}$/.test(String(tokenInput || "").trim()) ? "address" : "static_registry" };
+  const hit = await resolveTokenDynamic(tokenInput, chain);
   if (!hit) return null; // honest decline downstream
-  return { ...hit, chain, chainInferred: false };
+  return { ...hit, chain, chainInferred: false, resolution: "dynamic_indexer" };
 }
 
 // Priority order for the unscoped static default: Ethereum first, then the
@@ -567,13 +888,15 @@ export const UNSCOPED_CHAIN_PRIORITY = [
  * ethereum first, then the priority order. Returns null when unlisted.
  */
 export function resolveTokenUnscopedStatic(tokenInput) {
-  const t = String(tokenInput || "").trim();
+  const original = String(tokenInput || "").trim();
+  const t = stripTokenLabelNoise(tokenInput);
   if (!t) return null;
   const upper = t.toUpperCase().replace(/^\$/, "");
-  const mapped = NAME_TO_SYMBOL[t.toLowerCase()] || null;
-  const symbols = [...new Set([upper, mapped].filter(Boolean))];
+  const upperOrig = original.toUpperCase().replace(/^\$/, "");
+  const mapped = NAME_TO_SYMBOL[t.toLowerCase()] || NAME_TO_SYMBOL[original.toLowerCase()] || null;
+  const symbols = [...new Set([upper, upperOrig, mapped].filter(Boolean))];
   // Word scan inside longer labels ("Tether USD USDT") as a last resort.
-  for (const word of t.split(/[\s(),/-]+/)) {
+  for (const word of original.split(/[\s(),/-]+/)) {
     const w = word.toUpperCase().replace(/^\$/, "");
     if (w && !symbols.includes(w)) symbols.push(w);
   }
@@ -600,43 +923,61 @@ export function resolveTokenUnscopedStatic(tokenInput) {
  * case-insensitively, and pick the largest circulating market cap, else the
  * largest holder count.
  */
+/**
+ * Dynamic unscoped resolution (0.3.8 ranking): search ethereum, base,
+ * arbitrum, optimism and polygon in parallel. A candidate must be an exact
+ * symbol/name match with circulating_market_cap > 0 AND holders_count >= 50.
+ * A qualifying Ethereum contract always wins (it is the canonical home);
+ * otherwise the qualifying candidate with the most holders wins — market cap
+ * never orders anything. An ethereum indexer failure after retries is an
+ * error, not an answer from another chain's copy.
+ */
 export async function resolveTokenAcrossChains(tokenInput) {
-  const query = String(tokenInput || "").trim().toLowerCase();
+  const query = stripTokenLabelNoise(tokenInput).toLowerCase();
   if (!query) return null;
   const chains = ["ethereum", "base", "arbitrum", "optimism", "polygon"];
-  const hits = await Promise.all(
+  const results = await Promise.all(
     chains.map(async (chain) => {
       try {
-        const h = await resolveTokenDynamic(tokenInput, chain);
-        if (!h) return null;
-        const symMatch = (h.symbol || "").toLowerCase() === query;
-        const nameMatch = (h.name || "").toLowerCase() === query;
-        if (!symMatch && !nameMatch) return null;
-        return { ...h, chain };
+        const r = await resolveTokenDynamicWithStatus(tokenInput, chain);
+        return { chain, hit: r.hit, status: r.status };
       } catch {
-        return null;
+        return { chain, hit: null, status: "error" };
       }
     })
   );
-  // Positive economic evidence is required, and a dynamic pick needs real
-  // holder distribution: a token with only a handful of holders carries a
-  // paper market cap from a thin pool at best, and exact-name copycat
-  // clusters are a standard scam pattern — answering as if it were the
-  // canonical asset would be a guess. (Static-registry entries are curated
-  // and need no such floor.)
+  const eth = results.find((r) => r.chain === "ethereum");
+  if (eth?.status === "error") {
+    throw Object.assign(
+      new Error(`token indexer for ethereum is unavailable; cannot rule out the canonical Ethereum contract for '${String(tokenInput || "").trim()}'`),
+      { http: 503 }
+    );
+  }
   const MIN_DYNAMIC_HOLDERS = 50;
-  const candidates = hits.filter(
-    (h) => h && ((h.circulating_market_cap || 0) > 0 || (h.holders_count || 0) > 0) && (h.holders_count || 0) >= MIN_DYNAMIC_HOLDERS
-  );
+  const candidates = [];
+  for (const r of results) {
+    const h = r.hit;
+    if (!h) continue;
+    const symMatch = (h.symbol || "").toLowerCase() === query;
+    const nameMatch = (h.name || "").toLowerCase() === query;
+    if (!symMatch && !nameMatch) continue;
+    if (!((h.circulating_market_cap || 0) > 0)) continue;
+    if (!((h.holders_count || 0) >= MIN_DYNAMIC_HOLDERS)) continue;
+    candidates.push({ ...h, chain: r.chain });
+  }
   if (!candidates.length) return null;
-  candidates.sort((a, b) =>
-    (b.circulating_market_cap || 0) - (a.circulating_market_cap || 0) ||
-    (b.holders_count || 0) - (a.holders_count || 0)
-  );
+  const ethHit = candidates.find((c) => c.chain === "ethereum");
+  if (ethHit) {
+    return {
+      ...ethHit,
+      chainBasis: `no chain named; resolved by indexer search to the market-priced Ethereum mainnet contract (${ethHit.holders_count} holders) — other tokens can share this symbol`,
+    };
+  }
+  candidates.sort((a, b) => (b.holders_count || 0) - (a.holders_count || 0));
   const best = candidates[0];
   return {
     ...best,
-    chainBasis: `no chain named; largest verified match by circulating market cap / holders across ethereum, base, arbitrum, optimism, polygon`,
+    chainBasis: `no chain named; resolved by indexer search to the market-priced ${best.chain} contract with the widest holder base (${best.holders_count} holders); no qualifying Ethereum contract`,
   };
 }
 
@@ -690,16 +1031,66 @@ function tokenDeclineAnswers(tokenRaw, chainRaw, kind, tokenInput) {
 }
 
 export async function tokenSupply(tokenRaw, chainRaw) {
+  // 2f: an explicitly named chain we do not serve for ERC-20 supply is an
+  // honest decline naming the served chains; conflicting/malformed chains
+  // stay errors.
+  let preParsed = null;
+  try {
+    preParsed = parseTokenRequest(tokenRaw, chainRaw);
+  } catch (e) {
+    const m = String(e?.message || "").match(/^unsupported chain '([^']+)'/);
+    if (!e?.conflict && m) {
+      return decline({
+        answer: `'${m[1]}' is not a chain this deployment serves for ERC-20 token supply, so no total supply is returned rather than guessing. Served chains: ${Object.keys(RPCS).join(", ")}.`,
+        decline_reason: "unsupported_chain",
+        token: String(tokenRaw ?? "").trim() || null,
+        chain: null,
+        total_supply: null,
+        total_supply_raw: null,
+        total_supply_exact: null,
+        token_symbol: null,
+        decimals: null,
+        block_number: null,
+        as_of: new Date().toISOString(),
+        reason: `chain '${m[1]}' is outside the served EVM set (${Object.keys(RPCS).join(", ")}); non-EVM or unintegrated chains carry no readable ERC-20 totalSupply() here.`,
+      });
+    }
+    throw e;
+  }
+  // 2a: native coins are not ERC-20s — decline before any resolution.
+  if (preParsed && !preParsed.aggregate) {
+    const nat = nativeCoinDecline(preParsed.tokenInput, preParsed.chain, preParsed.chainGiven);
+    if (nat) return nat;
+  }
   const resolved = await resolveToken(tokenRaw, chainRaw);
   if (resolved?.aggregate) return tokenDeclineAnswers(tokenRaw, chainRaw, "aggregate", resolved.tokenInput);
   if (!resolved) return tokenDeclineAnswers(tokenRaw, chainRaw, "unknown", null);
-  const { address, symbol: resolvedSym, chain, chainInferred, chainBasis } = resolved;
+  // A4: a chain-scoped indexer match without a market price cannot be told
+  // apart from a copycat — decline and point at the exact-address path.
+  if (resolved.priced === false) {
+    return decline({
+      answer: `An ERC-20 with symbol or name '${preParsed.tokenInput}' exists on ${CHAIN_META[resolved.chain]?.label || resolved.chain} at ${resolved.address} (${resolved.holders_count ?? 0} holders) but carries no market price in the indexer, so it cannot be told apart from a copycat and no total supply is returned. Pass the 0x contract address to read that exact contract.`,
+      decline_reason: "unpriced_match",
+      token: resolved.address,
+      chain: resolved.chain,
+      total_supply: null,
+      total_supply_raw: null,
+      total_supply_exact: null,
+      token_symbol: resolved.symbol || null,
+      decimals: null,
+      block_number: null,
+      as_of: new Date().toISOString(),
+      reason: `Blockscout exact-match hit on ${resolved.chain} has circulating_market_cap 0 — authenticity cannot be established for a symbol/name lookup; explicit contract addresses are always read directly.`,
+    });
+  }
+  const { address, symbol: resolvedSym, chain, chainInferred, chainBasis, resolution } = resolved;
   const endpoints = RPCS[chain];
 
   const SUPPLY_DATA = "0x18160ddd"; // totalSupply()
   const DECIMALS_DATA = "0x313ce567"; // decimals()
   const SYMBOL_DATA = "0x95d89b41"; // symbol()
-  const needSymbol = !resolvedSym;
+  // 2e: symbol() is always read so the display symbol can carry the on-chain
+  // casing (rsETH, cbBTC, stETH, USDe) even when resolution already knew one.
 
   // All reads for one attempt share ONE blockTag — never mix pinned and
   // "latest" state inside a single answer.
@@ -707,9 +1098,7 @@ export async function tokenSupply(tokenRaw, chainRaw) {
     Promise.all([
       rpcCall(ordered, "eth_call", [{ to: address, data: SUPPLY_DATA }, tag], { timeoutMs: 8000 }),
       rpcCall(ordered, "eth_call", [{ to: address, data: DECIMALS_DATA }, tag], { timeoutMs: 8000 }),
-      needSymbol
-        ? rpcCall(ordered, "eth_call", [{ to: address, data: SYMBOL_DATA }, tag], { timeoutMs: 8000 }).catch(() => null)
-        : Promise.resolve(null),
+      rpcCall(ordered, "eth_call", [{ to: address, data: SYMBOL_DATA }, tag], { timeoutMs: 8000 }).catch(() => null),
     ]).then(([supRes, decRes, symRes]) => ({ supRes, decRes, symRes }));
 
   const pinAttempt = async () => {
@@ -764,7 +1153,13 @@ export async function tokenSupply(tokenRaw, chainRaw) {
   if (dec === null) {
     throw Object.assign(new Error(`cannot verify ERC-20 decimals() for ${address} on ${chain}`), { http: 502 });
   }
-  const symbol = resolvedSym || decodeAbiString(symRes?.result) || null;
+  // 2e display symbol: the on-chain symbol when it decodes and equals the
+  // resolved symbol case-insensitively; otherwise the resolved symbol;
+  // otherwise the on-chain one.
+  const onchainSym = decodeAbiString(symRes?.result) || null;
+  const symbol = (onchainSym && resolvedSym && onchainSym.toLowerCase() === resolvedSym.toLowerCase())
+    ? onchainSym
+    : resolvedSym || onchainSym || null;
   const { num: totalSupplyVal, str: supplyStr } = scaleTokenUnits(raw, dec, 6);
   const asOf = new Date().toISOString();
   const label = symbol ? `${symbol} (${address})` : `token ${address}`;
@@ -780,7 +1175,8 @@ export async function tokenSupply(tokenRaw, chainRaw) {
     );
   }
   const inferNote = chainInferred ? ` (${chainBasis || "no chain named; chain inferred"})` : "";
-  const answer = `The total supply of ${label} on ${chain} is ${groupThousands(supplyStr)} ${symbol || "tokens"}${blkNote}${unpinnedNote} (raw ${raw.toString()} with ${dec} decimals), read on-chain with totalSupply()${inferNote}.`;
+  const displayChain = CHAIN_META[chain]?.label || chain;
+  const answer = `The total supply of ${label} on ${displayChain} is ${groupThousands(supplyStr)} ${symbol || "tokens"}${blkNote}${unpinnedNote} (raw ${raw.toString()} with ${dec} decimals), read on-chain with totalSupply()${inferNote}.`;
   const pinnedNote = blockPinned ? `block-pinned at ${usedTag}` : "latest-block fallback (pinned block unavailable on all endpoints)";
   const reason = `Direct on-chain eth_call totalSupply() on ${chain} (${dec} decimals, BigInt scaling, ${pinnedNote}; ${chain} contract only${chainInferred ? `, inferred as the sole supported chain for ${address}` : ""}).`;
 
@@ -800,7 +1196,8 @@ export async function tokenSupply(tokenRaw, chainRaw) {
     source: supRes.endpoint,
     evidence_sha256: evidenceHash({ chain, address, blockNumber, blockTag: usedTag, totalSupplyHex: supRes.result, decimals: dec, blockPinned }),
     verdict: blockPinned ? "verified" : "unpinned_latest",
-    confidence: blockPinned ? 1.0 : 0.9,
+    resolution: resolution || null,
+    confidence: resolution === "dynamic_indexer" && chainInferred ? 0.85 : blockPinned ? 1.0 : 0.9,
     chain_inferred: Boolean(chainInferred),
     chain_basis: chainInferred ? chainBasis || "no chain named; chain inferred" : null,
     reason,

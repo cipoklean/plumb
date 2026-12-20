@@ -6,7 +6,8 @@
 //  - probe evidence: incumbent marks slashed zero-balance validator 1731581 as healthy.
 //  - probe evidence: incumbent spuriously rejects high validator indices.
 
-import { restJson, evidenceHash } from "./rpc.mjs";
+import { restJson, evidenceHash, requestSignal, USER_AGENT } from "./rpc.mjs";
+import { decline } from "./scope.mjs";
 
 const BEACON_ENDPOINTS = [
   "https://ethereum-beacon-api.publicnode.com",
@@ -47,10 +48,73 @@ export async function validatorPerformance(rawId, { chain = "ethereum" } = {}) {
     throw err;
   }
 
-  const [{ json, endpoint, url }, headRes] = await Promise.all([
-    restJson(BEACON_ENDPOINTS, `/eth/v1/beacon/states/head/validators/${id}`),
+  // 0.3.8 (rework): the hot path is byte-for-byte the pre-0.3.8 one — the
+  // uniform-404 probe runs only after the shared fetcher throws.
+  const validatorPath = `/eth/v1/beacon/states/head/validators/${id}`;
+  const probeUniform404 = async (known = new Map()) => {
+    let notFound = [...known.values()].filter((s) => s === 404).length;
+    for (const base of BEACON_ENDPOINTS) {
+      if (known.has(base)) continue;
+      try {
+        const res = await fetch(base + validatorPath, {
+          redirect: "follow",
+          signal: requestSignal(8000),
+          headers: { accept: "application/json", "user-agent": USER_AGENT },
+        });
+        if (res.status === 404) { notFound++; continue; }
+        // a non-404 can be transient rate limiting from the restJson attempt
+        // that just hit the same endpoint — retry once after a short pause
+        await new Promise((r) => setTimeout(r, 2500));
+        try {
+          const retry = await fetch(base + validatorPath, {
+            redirect: "follow",
+            signal: requestSignal(8000),
+            headers: { accept: "application/json", "user-agent": USER_AGENT },
+          });
+          if (retry.status === 404) notFound++;
+        } catch { /* still not a 404 */ }
+      } catch { /* transport failure is not a 404 */ }
+    }
+    return notFound === BEACON_ENDPOINTS.length;
+  };
+
+  const validatorPromise = (async () => {
+    try {
+      return await restJson(BEACON_ENDPOINTS, validatorPath);
+    } catch (e) {
+      // The original attempt already tells us what most endpoints answered;
+      // only probe the ones whose status is unknown (transport failures) so
+      // the decline check never re-hits endpoints that just served us a 404.
+      const known = new Map((e.attempts || []).map((a) => [a.endpoint, a.status]));
+      if (BEACON_ENDPOINTS.every((b) => known.get(b) === 404)) return { notFound: true };
+      const unknown = BEACON_ENDPOINTS.filter((b) => !known.has(b));
+      if (unknown.length === 0) throw e; // every endpoint answered, but not uniformly 404
+      if (await probeUniform404(known)) return { notFound: true };
+      throw e;
+    }
+  })();
+
+  const [validatorRes, headRes] = await Promise.all([
+    validatorPromise,
     restJson(BEACON_ENDPOINTS, "/eth/v1/beacon/headers/head", { timeoutMs: 4000 }).catch(() => null),
   ]);
+
+  if (validatorRes.notFound) {
+    const asked = String(rawId ?? id).trim();
+    const isPubkey = /^0x[0-9a-fA-F]{96}$/.test(id);
+    return decline({
+      answer: `Validator ${asked} was not found in the Ethereum beacon state: no validator has that ${isPubkey ? "public key" : "index"}. Effective balance is unknown (null), not zero.`,
+      validator_index: isPubkey ? id : Number(id),
+      chain: "ethereum",
+      status_detail: "not_found",
+      slashed: null,
+      effective_balance: null,
+      effective_balance_eth: null,
+      as_of: new Date().toISOString(),
+      reason: `Beacon API ${validatorPath} returned HTTP 404 from all ${BEACON_ENDPOINTS.length} endpoints (${BEACON_ENDPOINTS.join(", ")}); a uniform 404 means the validator index or pubkey does not exist on ethereum mainnet.`,
+    });
+  }
+  const { json, endpoint, url } = validatorRes;
 
   const d = json.data;
   if (!d) {

@@ -133,6 +133,7 @@ export async function rpcQuorum(endpoints, method, params = [], { timeoutMs = 60
 
 export async function restJson(endpoints, path, { timeoutMs = 8000, headers = {} } = {}) {
   let lastErr;
+  const attempts = [];
   for (const base of endpoints) {
     try {
       throwIfExpired();
@@ -143,6 +144,7 @@ export async function restJson(endpoints, path, { timeoutMs = 8000, headers = {}
           signal,
           headers: { accept: "application/json", "user-agent": USER_AGENT, ...headers },
         });
+        attempts.push({ endpoint: base, status: res.status });
         if (!res.ok) throw new RpcError(`HTTP ${res.status} from ${base}${path}`);
         return { json: await res.json(), endpoint: base, url: base + path };
       } finally {
@@ -153,5 +155,7 @@ export async function restJson(endpoints, path, { timeoutMs = 8000, headers = {}
       if (e instanceof DeadlineError) throw e;
     }
   }
-  throw new RpcError(`all endpoints failed for ${path}: ${lastErr?.message}`);
+  const err = new RpcError(`all endpoints failed for ${path}: ${lastErr?.message}`);
+  err.attempts = attempts; // additive diagnostics: {endpoint, status} per reached endpoint
+  throw err;
 }

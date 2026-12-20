@@ -24,10 +24,20 @@ Failure modes and where tests live:
 Three outcomes (0.3.5): answered / honest decline / error. Declines cover
 well-formed but unservable questions — non-EVM gas (Bitcoin/Solana answered
 with real native-unit fee facts), unknown tokens/protocols/chains, cross-chain
-aggregate asks — and never carry fabricated numbers. Unscoped token/wallet
-questions default to ethereum or the token's canonical home chain with
-chain_inferred disclosure. Solana wallet balances live in src/solana.mjs;
-Starknet gas in src/gas.mjs; pool grammar resolution in src/tvl.mjs.
+aggregate asks, native-coin supply asks (ETH/BTC/SOL are not ERC-20s),
+unsupported-chain token supply, TVL chain scopes DefiLlama does not list, and
+beacon validators that do not exist — and never carry fabricated numbers.
+Unscoped token/wallet questions default to ethereum or the token's canonical
+home chain with chain_inferred disclosure; unscoped dynamic token resolution
+(0.3.8) ranks exact-match candidates by holder evidence — a qualifying
+Ethereum contract always wins, market cap gates but never orders — and an unreachable
+Ethereum indexer is an error rather than another chain's copy. TVL protocol
+resolution (0.3.8) runs noise cleaning, the lite parent catalogue, previousNames,
+exact matches, one generic-word stripping and a TVL-dominance fuzzy pass with
+candidate disclosure; the global figure is DefiLlama's current /tvl value when
+valid, with the history tail as fallback. Solana wallet balances live in
+src/solana.mjs; Starknet gas in src/gas.mjs; pool grammar resolution in
+src/tvl.mjs (Orca pools verified against Orca's own API first).
 Opt-in REQUEST_JOURNAL_PATH appends one JSON line per /v1 request locally
 (0600, rotated at 5 MB, never exposed over HTTP); tests for all of the above
 live in test/unit.test.mjs.
