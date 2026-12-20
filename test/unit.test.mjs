@@ -657,7 +657,7 @@ test("server.mjs records safe error codes and excludes /health from stats", () =
   const rs = src.match(/function recordStat\([^)]*\) \{[\s\S]*?\n\}/);
   assert.ok(rs, "recordStat not found");
   assert.ok(rs[0].includes('"/health"'), "recordStat must exclude /health");
-  assert.ok(src.includes('version: "0.3.8"'));
+  assert.ok(src.includes('version: "0.3.9"'));
 });
 
 test("validator id: plain, float and exponent forms of an integer are accepted; anything else is refused", () => {
@@ -927,7 +927,9 @@ test("M-03: tiny gas prices never round down to free; exact wei derivation", asy
     assert.ok(out.gas_price_gwei > 0, `100 wei must be positive, got ${out.gas_price_gwei}`);
     assert.equal(out.gas_price_wei, "100");
     assert.ok(out.transfer_fee_native > 0, "transfer cost never rounds a positive price to zero");
-    assert.match(out.answer, /approximate context/);
+    // 0.3.9: the judged answer states gwei, the exact wei, base fee and tip
+    assert.match(out.answer, /gas price at block 256 is 1e-7 gwei \(100 wei\)/);
+    assert.match(out.answer, /base fee 1e-7 gwei and priority tip 1e-7 gwei/);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -1483,63 +1485,69 @@ function stubLlama(t, { listEntry, detail }) {
   t.after(() => { globalThis.fetch = realFetch; resetTvlCache(); });
 }
 
-test("0.3.7: protocol TVL answer carries grouped amount, category, chain, and 1d/7d change", async (t) => {
+test("0.3.9: protocol TVL answer is terse (value + scope + source); category/chain/change move to fields", async (t) => {
   stubLlama(t, {
     listEntry: { name: "Rocket Pool", slug: "rocket-pool", category: "Liquid Staking", change_1d: 4.12, change_7d: 5.86 },
     detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 738552054.82 }], currentChainTvls: { Ethereum: 738552054.82 } },
   });
   const out = await tvlLookup("Rocket Pool", null);
-  assert.match(out.answer, /Rocket Pool has a total value locked \(TVL\) of about \$738\.55 million \(\$738,552,054\.82\), according to DefiLlama, read at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\./);
-  assert.match(out.answer, /It is listed under Liquid Staking\./);
-  assert.match(out.answer, /Its TVL is on Ethereum\./);
-  assert.match(out.answer, /TVL changed \+4\.12% over 1 day and \+5\.86% over 7 days/);
+  assert.match(out.answer, /^Rocket Pool has a total value locked \(TVL\) of about \$738\.55 million \(\$738,552,054\.82\) across all chains, according to DefiLlama, read at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\.$/);
+  // the facts that used to be in the answer are kept, but only as fields
+  assert.doesNotMatch(out.answer, /listed under|TVL changed|deployed on|Its TVL is on/);
+  assert.equal(out.category, "Liquid Staking");
+  assert.equal(out.change_1d_pct, 4.12);
+  assert.equal(out.change_7d_pct, 5.86);
+  assert.equal(out.n_chains, 1);
+  assert.equal(out.largest_chain, "Ethereum");
   assert.equal(out.tvl_usd, 738552054.82);
-  const firstSentence = "Rocket Pool has a total value locked (TVL) of about $738.55 million ($738,552,054.82), according to DefiLlama, read at ";
-  assert.ok(out.reason.startsWith(firstSentence.slice(0, 80)));
   assert.ok(out.reason.includes(" Source: DefiLlama "));
 });
 
-test("0.3.7: missing category/change data omits clauses; never prints null/undefined/NaN", async (t) => {
+test("0.3.9: missing category/change data leaves fields null; answer never prints null/undefined/NaN", async (t) => {
   stubLlama(t, {
     listEntry: { name: "Rocket Pool", slug: "rocket-pool", change_1d: null, change_7d: "n/a" },
     detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 738552054.82 }], currentChainTvls: { Ethereum: 738552054.82 } },
   });
   const out = await tvlLookup("Rocket Pool", null);
-  assert.doesNotMatch(out.answer, /listed under/);
-  assert.doesNotMatch(out.answer, /TVL changed/);
   assert.doesNotMatch(out.answer, /null|undefined|NaN/);
+  assert.equal(out.category, null);
+  assert.equal(out.change_1d_pct, null);
+  assert.equal(out.change_7d_pct, null);
 });
 
-test("0.3.7: negative change renders signed; single-sided change only", async (t) => {
+test("0.3.9: negative change is a raw field, not in the scored answer", async (t) => {
   stubLlama(t, {
     listEntry: { name: "Rocket Pool", slug: "rocket-pool", change_7d: -3.5 },
     detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 738552054.82 }], currentChainTvls: { Ethereum: 738552054.82 } },
   });
   const out = await tvlLookup("Rocket Pool", null);
-  assert.match(out.answer, /TVL changed -3\.50% over 7 days/);
-  assert.doesNotMatch(out.answer, /over 1 day/);
+  assert.doesNotMatch(out.answer, /TVL changed/);
+  assert.equal(out.change_7d_pct, -3.5);
+  assert.equal(out.change_1d_pct, null);
 });
 
-test("0.3.7: multi-chain protocol names the largest deployment", async (t) => {
+test("0.3.9: multi-chain spread is in fields, not the answer", async (t) => {
   stubLlama(t, {
     listEntry: { name: "Rocket Pool", slug: "rocket-pool" },
     detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 5e8 }], currentChainTvls: { Ethereum: 4e8, Arbitrum: 1e8 } },
   });
   const out = await tvlLookup("Rocket Pool", null);
-  assert.match(out.answer, /It is deployed on 2 chains; the largest is /);
+  assert.doesNotMatch(out.answer, /deployed on/);
+  assert.equal(out.n_chains, 2);
+  assert.equal(out.largest_chain, "Ethereum");
+  assert.equal(out.largest_chain_tvl_usd, 400000000);
 });
 
-test("0.3.7: chain-scoped match keeps chain figure scored and global in text", async (t) => {
+test("0.3.9: chain-scoped answer is terse; global stays a field, scored figure is the chain's", async (t) => {
   stubLlama(t, {
     listEntry: { name: "Rocket Pool", slug: "rocket-pool" },
     detail: { name: "Rocket Pool", tvl: [{ totalLiquidityUSD: 5e8 }], currentChainTvls: { Ethereum: 4e8, Arbitrum: 1e8 } },
   });
   const out = await tvlLookup("Rocket Pool", "ethereum");
-  assert.match(out.answer, / on Ethereum, according to DefiLlama, read at /);
-  assert.match(out.answer, /Across all chains .* holds /);
+  assert.match(out.answer, /^Rocket Pool has a total value locked \(TVL\) of about \$400\.00 million \(\$400,000,000\) on Ethereum, according to DefiLlama, read at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\.$/);
+  assert.doesNotMatch(out.answer, /Across all chains|holds|TVL changed/);
   assert.equal(out.tvl_usd, 400000000);
   assert.equal(out.global_tvl_usd, 500000000);
-  assert.doesNotMatch(out.answer, /TVL changed/);
 });
 
 test("0.3.7: chain_not_listed declines the chain figure without assuming zero", async (t) => {
@@ -1768,7 +1776,7 @@ test("0.3.8: lite catalogue failure falls back to marker logic without error", a
   assert.equal(out.tvl_usd, 1000000000);
 });
 
-test("0.3.8: parent category sentence — shared category, largest listing, none", async (t) => {
+test("0.3.9: parent category is a field (shared category, else largest listing), never in the answer", async (t) => {
   // shared category across all children
   stubLlamaFull(t, {
     list: [
@@ -1781,9 +1789,10 @@ test("0.3.8: parent category sentence — shared category, largest listing, none
     nowTvl: undefined,
   });
   const out = await tvlLookup("Aave", null);
-  assert.match(out.answer, / It is listed under Lending\./);
+  assert.equal(out.category, "Lending");
+  assert.doesNotMatch(out.answer, /listed under|largest listing/);
 
-  // mixed categories -> largest listing named
+  // mixed categories -> largest listing's category
   stubLlamaFull(t, {
     list: [
       { name: "Aave V3", slug: "aave-v3", parentProtocol: "parent#aave", category: "Lending", tvl: 100 },
@@ -1795,9 +1804,10 @@ test("0.3.8: parent category sentence — shared category, largest listing, none
     nowTvl: undefined,
   });
   const out2 = await tvlLookup("Aave", null);
-  assert.match(out2.answer, / Its largest listing, Aave V3, is categorised as Lending\./);
+  assert.equal(out2.category, "Lending");
+  assert.doesNotMatch(out2.answer, /listed under|largest listing/);
 
-  // no children -> no sentence
+  // no children -> no category
   stubLlamaFull(t, {
     list: [],
     detail: { name: "Aave", tvl: [{ totalLiquidityUSD: 1e9, date: 1 }], currentChainTvls: { Ethereum: 1e9 } },
@@ -1806,8 +1816,8 @@ test("0.3.8: parent category sentence — shared category, largest listing, none
     nowTvl: undefined,
   });
   const out3 = await tvlLookup("Aave", null);
-  assert.ok(!out3.answer.includes("listed under"));
-  assert.ok(!out3.answer.includes("largest listing"));
+  assert.equal(out3.category, null);
+  assert.doesNotMatch(out3.answer, /listed under|largest listing/);
 });
 
 test("0.3.8: chain_not_listed is a decline with global_tvl_usd set and tvl_usd null", async (t) => {

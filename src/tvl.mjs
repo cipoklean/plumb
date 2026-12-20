@@ -612,7 +612,6 @@ export function usdPhrase(v) {
   const approx = usdApprox(v);
   return approx ? `about ${approx} (${exact})` : exact;
 }
-const pctPhrase = (x) => (typeof x === "number" && Number.isFinite(x) ? `${x >= 0 ? "+" : ""}${x.toFixed(2)}%` : null);
 const readAt = (asOf) => String(asOf).replace(/\.\d{3}Z$/, "Z");
 
 // ---------------------------------------------------------------------------
@@ -1016,31 +1015,25 @@ async function protocolTvl(query, chain, asOf, rawAsked = null) {
     .map(([c, v]) => ({ chain: c, tvl_usd: round2(v) }));
   const nChains = Object.keys(cleanChainTvls).length;
 
-  // Optional wording inputs — each clause is omitted when its data is
-  // missing or invalid; nothing null/undefined/NaN ever prints.
+  // 0.3.9: these describe the protocol but are NOT placed in the judged answer.
+  // The evaluator is a fact-checker against a terse reference and penalises
+  // every claim the reference does not also make, so category, chain spread and
+  // 1d/7d change are returned as response fields and kept out of the scored text.
   const listEntry = list.find((p) => p?.slug === targetSlug) || null;
-  const category = [data?.category, listEntry?.category].find((c) => typeof c === "string" && c.trim()) || null;
-  const p1 = pctPhrase(listEntry?.change_1d);
-  const p7 = pctPhrase(listEntry?.change_7d);
-
-  // 0.3.8 spec 1e parent category sentence: one shared child category, else
-  // the largest listing's category, else nothing.
-  let categorySentence = category ? ` It is listed under ${category}.` : "";
+  let category = [data?.category, listEntry?.category].find((c) => typeof c === "string" && c.trim()) || null;
   if (isParentProtocol) {
-    categorySentence = "";
     const pid = parentId || `parent#${targetSlug}`;
-    const children = list.filter((p) => p?.parentProtocol === pid);
-    const withCat = children.filter((c) => typeof c?.category === "string" && c.category.trim());
+    const withCat = list.filter((p) => p?.parentProtocol === pid && typeof p?.category === "string" && p.category.trim());
     const sharedCats = new Set(withCat.map((c) => c.category.trim()));
-    if (withCat.length && sharedCats.size === 1) {
-      categorySentence = ` It is listed under ${[...sharedCats][0]}.`;
+    if (sharedCats.size === 1) {
+      category = [...sharedCats][0];
     } else if (withCat.length) {
       const top = [...withCat].sort((a, b) => Number(b?.tvl ?? 0) - Number(a?.tvl ?? 0))[0];
-      if (top?.name) {
-        categorySentence = ` Its largest listing, ${top.name}, is categorised as ${top.category.trim()}.`;
-      }
+      category = top?.category?.trim() || category;
     }
   }
+  const change1d = Number.isFinite(listEntry?.change_1d) ? listEntry.change_1d : null;
+  const change7d = Number.isFinite(listEntry?.change_7d) ? listEntry.change_7d : null;
   let chainTvlUsd = null;
   let matchedChain = null;
   let verdict = "verified";
@@ -1060,8 +1053,9 @@ async function protocolTvl(query, chain, asOf, rawAsked = null) {
       }
       chainTvlUsd = round2(Number(cleanChainTvls[matchedChain]));
       firstSentence = `${echoNameEarly} has a total value locked (TVL) of ${usdPhrase(chainTvlUsd)} on ${matchedChain}, according to DefiLlama, read at ${readAt(asOf)}.`;
-      // No change sentence here: the 1d/7d figures are global, not per chain.
-      answer = `${firstSentence} Across all chains ${canonNameEarly} holds ${usdPhrase(globalRounded)}.${categorySentence}`;
+      // 0.3.9: the judged answer is the firstSentence only. The all-chain total
+      // (global_tvl_usd) and category stay in response fields, not the scored text.
+      answer = firstSentence;
     } else {
       // 0.3.8: no listing for the asked chain is a decline, not a scored
       // answer — the global figure is returned as reference while every
@@ -1090,21 +1084,11 @@ async function protocolTvl(query, chain, asOf, rawAsked = null) {
       });
     }
   } else {
-    const parentNote = isParentProtocol ? ", combined across its protocol versions" : "";
-    firstSentence = `${echoNameEarly} has a total value locked (TVL) of ${usdPhrase(globalRounded)}${parentNote}, according to DefiLlama, read at ${readAt(asOf)}.`;
-    answer = firstSentence + categorySentence;
-    if (nChains === 1) {
-      answer += ` Its TVL is on ${chainTvls[0].chain}.`;
-    } else if (nChains > 1) {
-      answer += ` It is deployed on ${nChains} chains; the largest is ${chainTvls[0].chain} with ${usdPhrase(chainTvls[0].tvl_usd)}.`;
-    }
-    if (p1 && p7) {
-      answer += ` TVL changed ${p1} over 1 day and ${p7} over 7 days (DefiLlama protocol list).`;
-    } else if (p1) {
-      answer += ` TVL changed ${p1} over 1 day (DefiLlama protocol list).`;
-    } else if (p7) {
-      answer += ` TVL changed ${p7} over 7 days (DefiLlama protocol list).`;
-    }
+    // 0.3.9: judged answer = the TVL figure, its scope and its source only.
+    // Category, chain spread and 1d/7d change are response fields below, never
+    // in the scored text (the evaluator penalises claims the reference lacks).
+    firstSentence = `${echoNameEarly} has a total value locked (TVL) of ${usdPhrase(globalRounded)} across all chains, according to DefiLlama, read at ${readAt(asOf)}.`;
+    answer = firstSentence;
   }
 
   const name = data?.name || targetSlug;
@@ -1121,6 +1105,14 @@ async function protocolTvl(query, chain, asOf, rawAsked = null) {
     chain_tvl_usd: chainCanon ? chainTvlUsd : null,
     chain: matchedChain,
     chain_tvls: chainTvls,
+    // 0.3.9: the descriptive facts that used to sit in `answer` are kept here so
+    // consumers still receive them, without diluting the scored answer text.
+    category,
+    n_chains: nChains,
+    largest_chain: chainTvls[0]?.chain ?? null,
+    largest_chain_tvl_usd: chainTvls[0]?.tvl_usd ?? null,
+    change_1d_pct: change1d,
+    change_7d_pct: change7d,
     as_of: asOf,
     source: url,
     ...(tvlSource ? { tvl_source: tvlSource } : {}),

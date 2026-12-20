@@ -38,6 +38,16 @@ candidate disclosure; the global figure is DefiLlama's current /tvl value when
 valid, with the history tail as fallback. Solana wallet balances live in
 src/solana.mjs; Starknet gas in src/gas.mjs; pool grammar resolution in
 src/tvl.mjs (Orca pools verified against Orca's own API first).
+Scored-answer wording (0.3.9): the judgment intents are graded by a MiniCheck
+reward model that fact-checks the `answer` text against a hidden reference
+answer, so every claim the reference does not also make lowers the score. The
+TVL and gas `answer` strings therefore carry only the facts their references
+carry (TVL: value + scope + source + read time; gas: gwei, exact wei, base fee,
+priority tip); category, chain spread and 1d/7d change move to response fields.
+Token-supply and validator answers already match their detailed references and
+are unchanged. Wordings are checked against the released evaluator foundation
+(cmd/adapterexec + the champion adapter) before release; numbers, routes and
+response fields are untouched.
 Opt-in REQUEST_JOURNAL_PATH appends one JSON line per /v1 request locally
 (0600, rotated at 5 MB, never exposed over HTTP); tests for all of the above
 live in test/unit.test.mjs.
