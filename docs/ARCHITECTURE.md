@@ -44,8 +44,10 @@ answer, so every claim the reference does not also make lowers the score. The
 TVL and gas `answer` strings therefore carry only the facts their references
 carry (TVL: value + scope + source + read time; gas: gwei, exact wei, base fee,
 priority tip); category, chain spread and 1d/7d change move to response fields.
-Token-supply and validator answers already match their detailed references and
-are unchanged. Wordings are checked against the released evaluator foundation
+Native wallet balances (0.3.10) add the exact wei and the read method
+("read via direct JSON-RPC eth_getBalance"), matching the wallet reference
+style. Token-supply and validator answers already match their detailed
+references and are unchanged. Wordings are checked against the released evaluator foundation
 (cmd/adapterexec + the champion adapter) before release; numbers, routes and
 response fields are untouched.
 Opt-in REQUEST_JOURNAL_PATH appends one JSON line per /v1 request locally

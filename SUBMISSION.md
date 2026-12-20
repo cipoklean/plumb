@@ -4,7 +4,7 @@
 **Owner & Fee Wallet:** `0x51b0228bd9B8BF78CEDB11Cb485BA9F80cCf4655`
 **Endpoint:** `https://hermes-node.tail007e79.ts.net:8443`
 **Pinned YAML:** `https://raw.githubusercontent.com/cipoklean/plumb/f384f85d005ff264064747f26a040e6b272d3c62/miners/plumbline-chain.yaml`
-**Source release:** v0.3.9 in this repository (20 Dec 2026 UTC) — versioned separately from any running deployment; running endpoint health: `https://hermes-node.tail007e79.ts.net:8443/health`
+**Source release:** v0.3.10 in this repository (20 Dec 2026 UTC) — versioned separately from any running deployment; running endpoint health: `https://hermes-node.tail007e79.ts.net:8443/health`
 
 ## Declared capabilities (5 intents)
 

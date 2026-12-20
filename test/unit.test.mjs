@@ -657,7 +657,7 @@ test("server.mjs records safe error codes and excludes /health from stats", () =
   const rs = src.match(/function recordStat\([^)]*\) \{[\s\S]*?\n\}/);
   assert.ok(rs, "recordStat not found");
   assert.ok(rs[0].includes('"/health"'), "recordStat must exclude /health");
-  assert.ok(src.includes('version: "0.3.9"'));
+  assert.ok(src.includes('version: "0.3.10"'));
 });
 
 test("validator id: plain, float and exponent forms of an integer are accepted; anything else is refused", () => {
@@ -1072,6 +1072,9 @@ test("H-04 wallet native fallback: pin failure at 0x123 -> latest read, block_nu
     assert.equal(out.block_pinned, false);
     assert.equal(out.balance_raw, "5");
     assert.ok(out.balance > 0, "5 wei is never displayed as zero");
+    // 0.3.10: native answer states the exact wei and the read method
+    assert.match(out.answer, /on ethereum holds .* ETH \(5 wei\).*read via direct JSON-RPC eth_getBalance/);
+    assert.doesNotMatch(out.answer, /^Balance of/);
   } finally {
     globalThis.fetch = realFetch;
   }
