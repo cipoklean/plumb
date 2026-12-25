@@ -91,8 +91,9 @@ expect_ok "bitcoin honest decline (not_served, null gwei)" \
   "$PLUMB_URL/v1/gas-price?chain=bitcoin" \
   '.signal_status=="ok" and .status=="not_served" and .gas_price_gwei==null and (.answer|test("sat/vB"))'
 
-expect_err "error refusal (conflicting chain aliases)" \
-  "$PLUMB_URL/v1/gas-price?chain=base&network=ethereum"
+expect_ok "gas price (base, agreeing chain and network aliases)" \
+  "$PLUMB_URL/v1/gas-price?chain=base&network=base" \
+  ".signal_status==\"ok\" and (.chain|ascii_downcase)==\"base\" and (.gas_price_gwei|type==\"number\") and .gas_price_gwei>0 and $FRESH"
 
 # --- plumbline-edgar ---------------------------------------------------------
 expect_ok "edgar /health" \

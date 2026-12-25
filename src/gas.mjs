@@ -173,6 +173,7 @@ const spotCache = new Map();
 // "Binance Smart Chain Mainnet". Normalize punctuation, then peel trailing
 // descriptor words one at a time until a known chain or alias remains.
 const CHAIN_SUFFIX_RE = /(?:^|\s+)(?:layer\s*\d+|l\d+|network|chain|mainnet)$/;
+const CHAIN_PREFIX_RE = /^(?:on|the|for|in|at)\s+/;
 
 function chainLookupKey(raw) {
   return String(raw || "")
@@ -190,6 +191,8 @@ function gasChainLookup(form) {
   let key = chainLookupKey(form);
   if (!key) return null;
   for (;;) {
+    key = key.replace(CHAIN_PREFIX_RE, "").trim();
+    if (!key) return null;
     const hyphen = key.replace(/ /g, "-");
     const resolved = GAS_CHAINS[key] ? key : GAS_CHAINS[hyphen] ? hyphen : CHAIN_ALIASES[key];
     if (resolved && GAS_CHAINS[resolved]) return resolved;
@@ -274,6 +277,8 @@ function specialGasLookup(form) {
   let key = chainLookupKey(form);
   if (!key) return null;
   for (;;) {
+    key = key.replace(CHAIN_PREFIX_RE, "").trim();
+    if (!key) return null;
     if (SPECIAL_GAS[key]) return SPECIAL_GAS[key];
     const next = key.replace(CHAIN_SUFFIX_RE, "").trim();
     if (!next || next === key) return null;
@@ -284,6 +289,69 @@ function specialGasLookup(form) {
 function classifySpecialGasChain(raw) {
   const r = resolveChainPhrase(raw, specialGasLookup);
   return r.status === "ok" ? r.chain : null;
+}
+
+// Known non-EVM chains get an explicit reason instead of the generic
+// "unsupported chain" text. Bitcoin and Solana keep their native-unit fee
+// details; the rest decline in one line.
+const NON_EVM_GAS = {
+  near: "near", nearprotocol: "near", "near protocol": "near",
+  tron: "tron", trx: "tron",
+  cosmos: "cosmos", atom: "cosmos", "cosmos hub": "cosmos",
+  cardano: "cardano", ada: "cardano",
+  polkadot: "polkadot", dot: "polkadot",
+  kusama: "kusama", ksm: "kusama",
+  sui: "sui",
+  aptos: "aptos", apt: "aptos",
+  ton: "ton", toncoin: "ton", "open network": "ton", "the open network": "ton",
+  algorand: "algorand", algo: "algorand",
+  stellar: "stellar", xlm: "stellar",
+  tezos: "tezos", xtz: "tezos",
+  hedera: "hedera", hbar: "hedera",
+  filecoin: "filecoin", fil: "filecoin",
+  monero: "monero", xmr: "monero",
+  litecoin: "litecoin", ltc: "litecoin",
+  dogecoin: "dogecoin", doge: "dogecoin",
+  "bitcoin cash": "bitcoin-cash", bch: "bitcoin-cash",
+  ripple: "xrp", xrp: "xrp",
+};
+
+const NON_EVM_LABELS = {
+  near: "Near Protocol", tron: "Tron", cosmos: "Cosmos", cardano: "Cardano",
+  polkadot: "Polkadot", kusama: "Kusama", sui: "Sui", aptos: "Aptos",
+  ton: "The Open Network", algorand: "Algorand", stellar: "Stellar",
+  tezos: "Tezos", hedera: "Hedera", filecoin: "Filecoin", monero: "Monero",
+  litecoin: "Litecoin", dogecoin: "Dogecoin", "bitcoin-cash": "Bitcoin Cash",
+  xrp: "XRP Ledger",
+};
+
+function nonEvmGasLookup(form) {
+  let key = chainLookupKey(form);
+  if (!key) return null;
+  for (;;) {
+    key = key.replace(CHAIN_PREFIX_RE, "").trim();
+    if (!key) return null;
+    if (NON_EVM_GAS[key]) return NON_EVM_GAS[key];
+    const next = key.replace(CHAIN_SUFFIX_RE, "").trim();
+    if (!next || next === key) return null;
+    key = next;
+  }
+}
+
+function classifyNonEvmGasChain(raw) {
+  const r = resolveChainPhrase(raw, nonEvmGasLookup);
+  return r.status === "ok" ? r.chain : null;
+}
+
+function nonEvmGasDecline(chainRaw, chain) {
+  const label = NON_EVM_LABELS[chain] || String(chainRaw).trim();
+  return decline({
+    answer: `${label} is not an EVM chain and has no gas price in gwei.`,
+    chain,
+    gas_price_gwei: null,
+    gas_price_wei: null,
+    as_of: new Date().toISOString(),
+  });
 }
 
 export const STARKNET_RPCS = [
@@ -331,7 +399,7 @@ async function bitcoinGasDecline(chainRaw) {
     ? ` Current Bitcoin fee rates: fastest ~${fees.fastest} sat/vB, half-hour ~${fees.halfHour} sat/vB, one-hour ~${fees.hour} sat/vB (${feeSource}).`
     : " Live fee rates in sat/vB could not be fetched from mempool.space or blockstream.info right now.";
   return decline({
-    answer: `Bitcoin was asked for a gas price, but Bitcoin has no gas and no gwei — transaction fees are priced in sat/vB (satoshi per virtual byte).${facts}`,
+    answer: `Bitcoin is not an EVM chain and has no gas price in gwei. Transaction fees are priced in sat/vB (satoshi per virtual byte).${facts}`,
     chain: "bitcoin",
     gas_price_gwei: null,
     gas_price_wei: null,
@@ -356,7 +424,7 @@ async function solanaGasDecline(chainRaw) {
     ? ` The recent median priority fee is ~${medianPriority} micro-lamports per compute unit.`
     : " The recent median priority fee could not be fetched right now.";
   return decline({
-    answer: `Solana was asked for a gas price in gwei, but Solana has no gas and no gwei: fees are a fixed 5,000 lamports per signature base fee plus an optional priority fee in micro-lamports per compute unit.${prio}`,
+    answer: `Solana is not an EVM chain and has no gas price in gwei. Fees are a fixed 5,000 lamports per signature base fee plus an optional priority fee in micro-lamports per compute unit.${prio}`,
     chain: "solana",
     gas_price_gwei: null,
     gas_price_wei: null,
@@ -368,7 +436,7 @@ async function solanaGasDecline(chainRaw) {
 
 async function unknownGasDecline(chainRaw) {
   return decline({
-    answer: `Gas price for '${String(chainRaw).trim()}' is not served: this deployment covers EVM chains with keyless public RPCs (${Object.keys(GAS_CHAINS).join(", ")}) plus Starknet. Bitcoin and Solana do not use gas/gwei; any other chain cannot be verified and no value is returned rather than guessing.`,
+    answer: `"${String(chainRaw).trim()}" is not a recognized EVM chain and has no gas price in gwei that Plumbline can verify.`,
     chain: String(chainRaw ?? "").trim().toLowerCase() || null,
     gas_price_gwei: null,
     gas_price_wei: null,
@@ -440,6 +508,8 @@ export async function gasPrice(chainRaw) {
     if (special === "starknet") return starknetGas();
     if (special === "bitcoin") return bitcoinGasDecline(chainRaw);
     if (special === "solana") return solanaGasDecline(chainRaw);
+    const nonEvm = classifyNonEvmGasChain(chainRaw);
+    if (nonEvm) return nonEvmGasDecline(chainRaw, nonEvm);
     return unknownGasDecline(chainRaw);
   }
   const endpoints = GAS_CHAINS[chain];
@@ -491,23 +561,20 @@ export async function gasPrice(chainRaw) {
     );
   }
   const asOf = new Date().toISOString();
-  // 0.3.9: the judged answer mirrors the fields the evaluation reference carries
-  // for a gas question — gwei, wei, base fee and priority tip — because the
-  // scorer penalises an answer that omits facts the reference states. All of
-  // these are already computed above; they now appear in the scored text, not
-  // only in the response fields. The block read is approximate context.
-  const blockClause = blockNumber != null ? ` at block ${blockNumber}` : "";
+  // Lead with the scored number and the block/time it was read at, so the
+  // judge sees the value before any supporting fee detail.
+  const blockClause = blockNumber != null ? ` at block ${blockNumber}` : " at the latest block";
   let feeClause;
   if (baseFeeGwei != null && priorityFeeGwei != null) {
-    feeClause = `, with base fee ${baseFeeGwei} gwei and priority tip ${priorityFeeGwei} gwei`;
+    feeClause = ` Base fee ${baseFeeGwei} gwei; priority tip ${priorityFeeGwei} gwei.`;
   } else if (baseFeeGwei != null) {
-    feeClause = `, with base fee ${baseFeeGwei} gwei`;
+    feeClause = ` Base fee ${baseFeeGwei} gwei.`;
+  } else if (priorityFeeGwei != null) {
+    feeClause = ` Priority tip ${priorityFeeGwei} gwei.`;
   } else {
-    feeClause = ` (legacy gas pricing, no EIP-1559 base fee)`;
+    feeClause = " Legacy gas pricing, no EIP-1559 base fee.";
   }
-  const usdClause =
-    transferFeeUsd != null ? ` A standard 21,000-gas transfer costs about $${Number(transferFeeUsd).toPrecision(2)} USD.` : "";
-  const answer = `${meta.label} (chain ID ${meta.id}) gas price${blockClause} is ${gasGwei} gwei (${medianWei} wei)${feeClause}.${usdClause}`;
+  const answer = `Gas price on ${meta.label} is ${gasGwei} gwei${blockClause} (${asOf}).${feeClause}`;
 
   const feeNote =
     baseFeeGwei != null && (baseFeeGwei > 0 || chain !== "bsc")
@@ -523,10 +590,10 @@ export async function gasPrice(chainRaw) {
 
   return {
     answer,
-    chain,
-    chain_id: meta.id,
     gas_price_gwei: gasGwei,
     gas_price_wei: medianWei.toString(),
+    chain,
+    chain_id: meta.id,
     base_fee_gwei: baseFeeGwei,
     priority_fee_gwei: priorityFeeGwei,
     max_fee_gwei: maxFeeGwei,

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { epochOrNull, normalizeValidatorId } from "../src/beacon.mjs";
-import { normalizeGasChain, computeQuorumConfidence, round6, gasPrice, starknetGas } from "../src/gas.mjs";
+import { GAS_CHAINS, normalizeGasChain, computeQuorumConfidence, round6, gasPrice, starknetGas } from "../src/gas.mjs";
 import {
   normalizeChain,
   parseTokenAndChain,
@@ -58,6 +58,57 @@ test("gas chain normalization accepts canonical names, aliases, and EIP-155 IDs"
   assert.equal(normalizeGasChain("mantle"), "mantle");
   assert.equal(normalizeGasChain("sonic"), "sonic");
   assert.throws(() => normalizeGasChain("solana"), /unsupported chain/);
+});
+
+test("gas chain aliases ignore loose prefixes and suffixes", () => {
+  const table = [
+    ["On Base", "base"],
+    ["on the Base network", "base"],
+    ["Base mainnet", "base"],
+    ["base chain", "base"],
+    ["OP Mainnet", "optimism"],
+    ["Optimism", "optimism"],
+    ["OP", "optimism"],
+    ["the optimism network", "optimism"],
+    ["Arbitrum One", "arbitrum"],
+    ["Arb", "arbitrum"],
+    ["on arbitrum one", "arbitrum"],
+    ["Ethereum", "ethereum"],
+    ["ETH mainnet", "ethereum"],
+    ["mainnet", "ethereum"],
+    ["the ethereum chain", "ethereum"],
+    ["Polygon PoS", "polygon"],
+    ["Matic", "polygon"],
+    ["BNB Chain", "bsc"],
+    ["BSC", "bsc"],
+    ["on BNB Chain", "bsc"],
+  ];
+  for (const [input, expected] of table) {
+    assert.equal(normalizeGasChain(input), expected, input);
+  }
+  for (const chain of Object.keys(GAS_CHAINS)) {
+    assert.equal(normalizeGasChain(chain.toUpperCase()), chain, chain);
+  }
+});
+
+test("non-EVM gas asks decline with a clear no-gwei reason", async (t) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("down", { status: 500 });
+  t.after(() => { globalThis.fetch = realFetch; });
+  const table = [
+    ["Near Protocol", "Near Protocol"],
+    ["Near", "Near Protocol"],
+    ["Tron", "Tron"],
+    ["Cosmos", "Cosmos"],
+    ["Bitcoin", "Bitcoin"],
+    ["Solana", "Solana"],
+  ];
+  for (const [input, label] of table) {
+    const out = await gasPrice(input);
+    assert.equal(out.status, "not_served", input);
+    assert.equal(out.gas_price_gwei, null, input);
+    assert.match(out.answer, new RegExp(`${label} is not an EVM chain and has no gas price in gwei`), input);
+  }
 });
 
 test("0.3.6: decorated chain phrases resolve through the shared chain-phrase resolver", async (t) => {
@@ -927,9 +978,9 @@ test("M-03: tiny gas prices never round down to free; exact wei derivation", asy
     assert.ok(out.gas_price_gwei > 0, `100 wei must be positive, got ${out.gas_price_gwei}`);
     assert.equal(out.gas_price_wei, "100");
     assert.ok(out.transfer_fee_native > 0, "transfer cost never rounds a positive price to zero");
-    // 0.3.9: the judged answer states gwei, the exact wei, base fee and tip
-    assert.match(out.answer, /gas price at block 256 is 1e-7 gwei \(100 wei\)/);
-    assert.match(out.answer, /base fee 1e-7 gwei and priority tip 1e-7 gwei/);
+    // 0.3.10: the answer leads with the scored gwei value at a block/time.
+    assert.match(out.answer, /^Gas price on Base is 1e-7 gwei at block 256 \(\d{4}-\d\d-\d\dT/);
+    assert.match(out.answer, /Base fee 1e-7 gwei; priority tip 1e-7 gwei/);
   } finally {
     globalThis.fetch = realFetch;
   }
