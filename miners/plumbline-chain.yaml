@@ -11,6 +11,30 @@ description: 'Deterministic chain-verification intelligence read directly from p
   balances with on-chain ENS resolution, and DeFi TVL lookups (token DEX liquidity, chain TVL,
   parent-aware protocol TVL).'
 base_url: https://hermes-node.tail007e79.ts.net:8443
+input_schema:
+  type: object
+  properties:
+    validator_index:
+      type: string
+    chain:
+      type: string
+    token:
+      type: string
+    address:
+      type: string
+    protocol:
+      type: string
+output_schema:
+  type: object
+  properties:
+    answer:
+      type: string
+    signal_status:
+      type: string
+    status:
+      type: string
+    confidence:
+      type: number
 docs:
   repository: https://github.com/cipoklean/plumb
 rate_limit_per_sec: 5
