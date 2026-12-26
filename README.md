@@ -28,10 +28,11 @@ the upgrade shipped in Part II; both are the same on-chain registration, `#6355`
 
 - Built Plumbline v0.1 as a zero-dependency Node service and registered it on
   Sepolia as `plumbline-chain` (`#6355`, registration tx
-  `0x0062d5b4e5df…`, block `12287526`) with `VALIDATOR_PERFORMANCE_VERIFY_GENERAL`,
-  `GAS_PRICE_GENERAL` and `TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL`.
-- Expanded the same registration to the three-intent descriptor with an
-  `updateMiner` call (tx `0xd16bf5254de3…`, block `12287598`).
+  `0x0062d5b4e5df…`, block `12287526`) with the one-intent bootstrap descriptor,
+  `TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL`.
+- Expanded the same registration to three intents with an `updateMiner` call
+  (tx `0xd16bf5254de3…`, block `12287598`), adding
+  `VALIDATOR_PERFORMANCE_VERIFY_GENERAL` and `GAS_PRICE_GENERAL`.
 - Targeted the failures the protocol's own tracker billed for: a consolidated
   `0x02` validator (#206) reported as 32 ETH, slashed zero-balance validator
   #1731581 reported as healthy, gas questions answered with HTML error pages,
