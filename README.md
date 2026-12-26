@@ -11,7 +11,7 @@
 > cross-source correctness harness anyone can re-run.
 
 - **Track:** Hackathon Season II, Track 01 (Miners / Supply)
-- **Source release:** `v0.3.10` (20 Dec 2026 UTC) — versioned separately from any running deployment. Running endpoint health: `https://hermes-node.tail007e79.ts.net:8443/health`
+- **Source release:** `v0.3.11` (26 Dec 2026 UTC) — versioned separately from any running deployment. Running endpoint health: `https://hermes-node.tail007e79.ts.net:8443/health`
 - **v0.3.9/0.3.10 note:** the scored `answer` text now carries the facts the evaluation reference contains and no more — TVL: value + scope + source + read time (chain spread, category, 1d/7d change moved to response fields); gas: gwei, exact wei, base fee, priority tip; native wallet (0.3.10): the exact wei and the read method (`read via direct JSON-RPC eth_getBalance`). Token-supply and validator answers already matched their references and are unchanged. Numbers, routes and all other fields are untouched; every wording was verified to score higher against the released evaluator foundation (`cmd/adapterexec` + the champion adapter) before release — the wallet change beat the old wording on all 12 real wallet pool rows.
 - **Active Registration:** **`Reg #6355`** / slug **`plumbline-chain`** (`activation_status: active`, `routable: true`, wallet `0x51b0228bd9B8BF78CEDB11Cb485BA9F80cCf4655`)
 - **Active Intents (5):** `VALIDATOR_PERFORMANCE_VERIFY_GENERAL`, `GAS_PRICE_GENERAL`, `TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL`, `WALLET_BALANCE_CHECK_GENERAL`, `TVL_LOOKUP_GENERAL` *(HTTP `/v1/token-holders` is also implemented and tested locally, intentionally left undeclared on `#6355`)*
@@ -120,7 +120,7 @@ Paid mode requires a compatible Telegraph Purse build that enforces explicit rou
 
 ## Engineering Highlights (Verified)
 
-- **Live Active Miner (`Reg #6355` / `plumbline-chain`, v0.3.10 source release — 5 declared intents):**
+- **Live Active Miner (`Reg #6355` / `plumbline-chain`, v0.3.11 source release — 5 declared intents):**
   - Registration tx: `0x0062d5b4e5df9c8cdd984ee19d64b3838bd3a9739a7842678b055960e1561491` (Sepolia block `12287526`)
   - 3-intent expansion (`updateMiner`) tx: `0xd16bf5254de3cad263da6306662d1e93d0bd772ed085a620d4ce75cb6021fd47` (Sepolia block `12287598`); descriptor extended to 5 intents (`WALLET_BALANCE_CHECK_GENERAL`, `TVL_LOOKUP_GENERAL` added) in v0.3.x
   - Node status: `activation_status: "active"`; declared intents: Validator, Gas, Token Supply, Wallet Balance, TVL

@@ -708,7 +708,7 @@ test("server.mjs records safe error codes and excludes /health from stats", () =
   const rs = src.match(/function recordStat\([^)]*\) \{[\s\S]*?\n\}/);
   assert.ok(rs, "recordStat not found");
   assert.ok(rs[0].includes('"/health"'), "recordStat must exclude /health");
-  assert.ok(src.includes('version: "0.3.10"'));
+  assert.ok(src.includes('version: "0.3.11"'));
 });
 
 test("validator id: plain, float and exponent forms of an integer are accepted; anything else is refused", () => {
@@ -1200,6 +1200,159 @@ test("tvl protocol detail: empty object -> unavailable; scoped non-listed chain 
     assert.equal(out.decline_reason, "chain_not_listed");
   } finally {
     globalThis.fetch = realFetch;
+  }
+});
+
+test("tvl chainTvl: exact chain name wins over a shared gecko alias", async () => {
+  const { tvlLookup, resetTvlCache } = await import("../src/tvl.mjs");
+  const realFetch = globalThis.fetch;
+  resetTvlCache();
+  try {
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith("api.llama.fi/v2/chains")) {
+        return new Response(JSON.stringify([
+          { name: "Somnia", gecko_id: "somnia", chainId: 5031, tvl: 1_095_928.243602139 },
+          { name: "Somnia Tokyo", gecko_id: "somnia", chainId: 50321, tvl: 2_711_695.2689844724 },
+        ]), { status: 200 });
+      }
+      return new Response("nf", { status: 404 });
+    };
+    const out = await tvlLookup("Somnia", null);
+    assert.equal(out.protocol_or_chain, "Somnia");
+    assert.equal(out.tvl_usd, 1095928.24);
+  } finally {
+    globalThis.fetch = realFetch;
+    resetTvlCache();
+  }
+});
+
+test("tvl chainTvl: zero exact-name row falls back to a positive gecko alias", async () => {
+  const { tvlLookup, resetTvlCache } = await import("../src/tvl.mjs");
+  const realFetch = globalThis.fetch;
+  resetTvlCache();
+  try {
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith("api.llama.fi/v2/chains")) {
+        return new Response(JSON.stringify([
+          { name: "Foo", gecko_id: "foo", tvl: 0 },
+          { name: "Foo Mainnet", gecko_id: "foo", tvl: 123.45 },
+        ]), { status: 200 });
+      }
+      return new Response("nf", { status: 404 });
+    };
+    const out = await tvlLookup("Foo", null);
+    assert.equal(out.protocol_or_chain, "Foo Mainnet");
+    assert.equal(out.tvl_usd, 123.45);
+  } finally {
+    globalThis.fetch = realFetch;
+    resetTvlCache();
+  }
+});
+
+test("tvl: a protocol name ending in DeFi is tried before the suffix strip", async () => {
+  const { tvlLookup, resetTvlCache } = await import("../src/tvl.mjs");
+  const realFetch = globalThis.fetch;
+  resetTvlCache();
+  try {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith("api.llama.fi/v2/chains")) {
+        return new Response(JSON.stringify([{ name: "Bourbon", tvl: 0 }]), { status: 200 });
+      }
+      if (u.includes("lite/protocols2")) return new Response(JSON.stringify({ parentProtocols: [] }), { status: 200 });
+      if (u.endsWith("api.llama.fi/protocols")) {
+        return new Response(JSON.stringify([
+          { name: "Bourbon Defi", slug: "bourbon-defi", tvl: 100 },
+          { name: "Bourbon", slug: "bourbon", tvl: 999 },
+        ]), { status: 200 });
+      }
+      if (u.includes("api.llama.fi/protocol/bourbon-defi")) {
+        return new Response(JSON.stringify({
+          name: "Bourbon Defi",
+          tvl: [{ totalLiquidityUSD: 100 }],
+          currentChainTvls: { Ethereum: 100 },
+        }), { status: 200 });
+      }
+      if (u.includes("api.llama.fi/tvl/bourbon-defi")) return new Response("100", { status: 200 });
+      if (u.includes("api.llama.fi/protocol/bourbon")) {
+        return new Response(JSON.stringify({
+          name: "Bourbon",
+          tvl: [{ totalLiquidityUSD: 999 }],
+          currentChainTvls: { Ethereum: 999 },
+        }), { status: 200 });
+      }
+      if (u.includes("api.llama.fi/tvl/bourbon")) return new Response("999", { status: 200 });
+      return new Response("nf", { status: 404 });
+    };
+    const out = await tvlLookup("Bourbon Defi", null);
+    assert.equal(out.slug, "bourbon-defi");
+    assert.equal(out.tvl_usd, 100);
+  } finally {
+    globalThis.fetch = realFetch;
+    resetTvlCache();
+  }
+});
+
+test("tvl: trailing DeFi names the chain, not a same-named DEX protocol", async () => {
+  const { tvlLookup, resetTvlCache } = await import("../src/tvl.mjs");
+  const realFetch = globalThis.fetch;
+  resetTvlCache();
+  try {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith("api.llama.fi/v2/chains")) {
+        return new Response(JSON.stringify([{ name: "Stellar", tvl: 180_538_052.70336714 }]), { status: 200 });
+      }
+      if (u.includes("lite/protocols2")) {
+        return new Response(JSON.stringify({ parentProtocols: [{ id: "parent#stellar", name: "Stellar" }] }), { status: 200 });
+      }
+      if (u.endsWith("api.llama.fi/protocols")) {
+        return new Response(JSON.stringify([{ name: "Stellar DEX", slug: "stellar-dex", tvl: 10_452_178.86 }]), { status: 200 });
+      }
+      if (u.includes("api.llama.fi/protocol/stellar-dex")) {
+        return new Response(JSON.stringify({ name: "Stellar DEX", tvl: [{ totalLiquidityUSD: 10_452_178.86 }], currentChainTvls: { Stellar: 10_452_178.86 } }), { status: 200 });
+      }
+      if (u.includes("api.llama.fi/tvl/stellar-dex")) return new Response("10452178.86", { status: 200 });
+      return new Response("nf", { status: 404 });
+    };
+    const out = await tvlLookup("Stellar DeFi", null);
+    assert.equal(out.protocol_or_chain, "Stellar");
+    assert.equal(out.tvl_usd, 180538052.7);
+    assert.match(out.answer, /Stellar has a total value locked/);
+  } finally {
+    globalThis.fetch = realFetch;
+    resetTvlCache();
+  }
+});
+
+test("tvl: category parenthetical does not hide an exact DefiLlama protocol", async () => {
+  const { tvlLookup, resetTvlCache } = await import("../src/tvl.mjs");
+  const realFetch = globalThis.fetch;
+  resetTvlCache();
+  try {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith("api.llama.fi/v2/chains")) return new Response(JSON.stringify([]), { status: 200 });
+      if (u.includes("lite/protocols2")) return new Response(JSON.stringify({ parentProtocols: [] }), { status: 200 });
+      if (u.endsWith("api.llama.fi/protocols")) {
+        return new Response(JSON.stringify([{ name: "Binance staked ETH", slug: "binance-staked-eth", tvl: 6_132_506_889.76 }]), { status: 200 });
+      }
+      if (u.includes("api.llama.fi/protocol/binance-staked-eth")) {
+        return new Response(JSON.stringify({
+          name: "Binance staked ETH",
+          tvl: [{ totalLiquidityUSD: 6_132_506_889.76 }],
+          currentChainTvls: { Ethereum: 6_132_506_889.76 },
+        }), { status: 200 });
+      }
+      if (u.includes("api.llama.fi/tvl/binance-staked-eth")) return new Response("6132506889.76", { status: 200 });
+      return new Response("nf", { status: 404 });
+    };
+    const out = await tvlLookup("Binance staked ETH (Liquid Staking)", null);
+    assert.equal(out.slug, "binance-staked-eth");
+    assert.equal(out.tvl_usd, 6132506889.76);
+  } finally {
+    globalThis.fetch = realFetch;
+    resetTvlCache();
   }
 });
 
@@ -1757,6 +1910,8 @@ test("0.3.8: query cleaning table (spec 1b)", async () => {
     ["THE rocket pool", "rocket pool"],
     ["PancakeSwap protocol", "PancakeSwap"],
     ["TVL of Aave", "Aave"],
+    ["Stellar DeFi", "Stellar"],
+    ["the Stellar DeFi protocol", "Stellar"],
   ];
   for (const [input, expected] of cases) {
     assert.equal(cleanTvlQueryNoise(input), expected, `clean(${input})`);

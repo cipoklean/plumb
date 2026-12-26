@@ -83,10 +83,12 @@ const TVL_CHAIN_CANON = {
   solana: "solana", sol: "solana",
   tron: "tron", trx: "tron",
   sui: "sui", bitcoin: "bitcoin", btc: "bitcoin",
+  stellar: "stellar",
   linea: "linea", scroll: "scroll", gnosis: "gnosis", xdai: "gnosis", celo: "celo",
   mantle: "mantle", sonic: "sonic", blast: "blast", berachain: "berachain",
   hyperevm: "hyperevm", hyperliquid: "hyperevm", "hyperliquid l1": "hyperevm",
   unichain: "unichain", ton: "ton", toncoin: "ton", cosmos: "cosmos", atom: "cosmos",
+  somnia: "somnia",
   near: "near", aptos: "aptos", cardano: "cardano", ada: "cardano", starknet: "starknet",
   fantom: "fantom", ftm: "fantom", cronos: "cronos", zksync: "zksync", "zksync era": "zksync",
   metis: "metis", mode: "mode", worldchain: "worldchain", abstract: "abstract", ink: "ink",
@@ -159,7 +161,7 @@ const CHAIN_TOKEN_RE =
  * pulls a 0x token contract out, then an optional chain from chainRaw or a
  * trailing "on <chain>" / "(<chain>)" inside the query text.
  */
-export function parseTvlQuery(protocolRaw, chainRaw = null) {
+export function parseTvlQuery(protocolRaw, chainRaw = null, options = {}) {
   let query = String(protocolRaw ?? "").trim();
   let chain = chainRaw != null && String(chainRaw).trim() !== "" ? String(chainRaw).trim() : null;
 
@@ -170,7 +172,7 @@ export function parseTvlQuery(protocolRaw, chainRaw = null) {
   const tokenAddress = addrMatch ? addrMatch[0] : null;
   if (tokenAddress) query = query.replace(addrMatch[0], " ").replace(/\s+/g, " ").trim();
 
-  query = cleanTvlQueryNoise(query);
+  query = cleanTvlQueryNoise(query, options);
 
   let inlineChain = null;
   const onMatch = query.match(/\bon\s+([a-zA-Z0-9][a-zA-Z0-9\s-]*?)\s*(?:[.,?)]|$)/i);
@@ -193,7 +195,7 @@ export function parseTvlQuery(protocolRaw, chainRaw = null) {
   chain = chain || inlineChain;
   // Extraction can expose a trailing descriptor that was mid-string before
   // ("Aave V3 protocol on Ethereum" -> "Aave V3 protocol" -> "Aave V3").
-  query = cleanTvlQueryNoise(query);
+  query = cleanTvlQueryNoise(query, options);
   return { query, tokenAddress, chain };
 }
 
@@ -622,9 +624,27 @@ async function chainTvl(query, asOf) {
   const { data: chains, cacheAgeSec } = await cachedJson(LLAMA_CHAINS_URL, { timeoutMs: 15000 });
   const qCanon = canonChain(query);
   const list = Array.isArray(chains) ? chains : [];
-  const matches = list.filter(
-    (c) => canonChain(c?.name) === qCanon || canonChain(c?.gecko_id) === qCanon || String(c?.chainId) === String(query)
-  );
+  // Exact names win over gecko aliases: DefiLlama lists both "Somnia" and
+  // "Somnia Tokyo" with gecko_id "somnia", so an alias match sorted by TVL
+  // answers the wrong chain. Chain ids are the next strongest signal.
+  const positiveTvl = (c) => validTvl(c?.tvl) && Number(c.tvl) > 0;
+  const exactName = list.filter((c) => canonChain(c?.name) === qCanon);
+  const exactId = list.filter((c) => c?.chainId != null && String(c.chainId) === String(query).trim());
+  const alias = list.filter((c) => canonChain(c?.gecko_id) === qCanon);
+  const exactNamePositive = exactName.filter(positiveTvl);
+  const exactIdPositive = exactId.filter(positiveTvl);
+  const aliasPositive = alias.filter(positiveTvl);
+  // A zero/null exact-name row is an alias stub, not the honest answer when a
+  // positive gecko alias exists (e.g. a zero "Optimism" next to "OP Mainnet").
+  const matches = exactNamePositive.length
+    ? exactNamePositive
+    : exactIdPositive.length
+      ? exactIdPositive
+      : exactName.length
+        ? (aliasPositive.length ? aliasPositive : exactName)
+        : exactId.length
+          ? (aliasPositive.length ? aliasPositive : exactId)
+          : alias;
   if (!matches.length) return null;
   // DefiLlama lists alias rows (e.g. a zero-TVL "Optimism" next to "OP Mainnet");
   // the row carrying real TVL is the honest answer.
@@ -695,7 +715,7 @@ const KNOWN_AGGREGATE_SLUGS = new Set(["sky", "ether.fi"]);
  * Strip TVL-question filler before resolution (0.3.8 spec 1b), keeping the
  * protocol's own name words intact. Case-insensitive throughout.
  */
-export function cleanProtocolNoise(query) {
+export function cleanProtocolNoise(query, { preserveDefi = false } = {}) {
   let q = String(query || "").trim();
   q = q.replace(/^["'“”‘’]+/, "").replace(/["'“”‘’]+$/, "").trim();
   q = q.replace(/[?.\s]+$/, "").trim();
@@ -704,7 +724,9 @@ export function cleanProtocolNoise(query) {
   q = q.replace(/^the\s+/i, "");
   q = q.replace(/'s\s+(?:current\s+)?(?:tvl|total\s+value\s+locked)\s*$/i, "");
   q = q.replace(/\s+(?:tvl|total\s+value\s+locked)\s*$/i, "");
-  q = q.replace(/\s+(?:defi\s+protocol|protocol|platform|project|dapp|ecosystem)\s*$/i, "");
+  q = preserveDefi
+    ? q.replace(/\s+(?:protocol|platform|project|dapp|ecosystem)\s*$/i, "")
+    : q.replace(/\s+(?:defi(?:\s+protocol)?|protocol|platform|project|dapp|ecosystem)\s*$/i, "");
   q = q.replace(/\s+/g, " ").trim();
   return q;
 }
@@ -713,10 +735,10 @@ export function cleanProtocolNoise(query) {
  * Iterated noise stripping (0.3.8 spec 1b): each pass exposes the next layer
  * ("the total value locked in the aave protocol" -> "aave").
  */
-export function cleanTvlQueryNoise(query) {
+export function cleanTvlQueryNoise(query, options = {}) {
   let q = String(query || "").trim();
   for (let i = 0; i < 5; i++) {
-    const next = cleanProtocolNoise(q).replace(/\s+/g, " ").trim();
+    const next = cleanProtocolNoise(q, options).replace(/\s+/g, " ").trim();
     if (!next || next === q) break;
     q = next;
   }
@@ -761,7 +783,7 @@ const normPhrase = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "
  *      error carries up to 3 candidate names by TVL.
  * Returns { targetSlug, isParentProtocol, parentId, fuzzy? } or throws 404.
  */
-export function resolveProtocolSlug(query, list, parents = null) {
+export function resolveProtocolSlug(query, list, parents = null, options = {}) {
   const protocols = Array.isArray(list) ? list : [];
   const parentList = Array.isArray(parents) ? parents : [];
   const catalogueUp = parentList.length > 0;
@@ -774,7 +796,7 @@ export function resolveProtocolSlug(query, list, parents = null) {
     }
   }
 
-  const cleaned = cleanTvlQueryNoise(query);
+  const cleaned = cleanTvlQueryNoise(query, options);
 
   const unknown = (candidates = []) => {
     const err = new Error(`unknown DeFi protocol or chain '${query}'`);
@@ -852,9 +874,37 @@ export function resolveProtocolSlug(query, list, parents = null) {
     return null;
   };
 
+  // A precheck for a real protocol called "... DeFi" must not accept a
+  // suffix-derived listing ("Stellar DeFi" -> Stellar DEX) as exact.
+  if (options.exactFullName) {
+    const fullName = cleanTvlQueryNoise(query, { preserveDefi: true });
+    const fullHit = resolveForm(fullName);
+    if (fullHit) return fullHit;
+    throw unknown();
+  }
+
+  // Exact full names containing "DeFi" must be tried before the generic
+  // trailing-word strip can turn "Bourbon Defi" into "Bourbon".
+  const exactCleaned = options.preserveDefi
+    ? cleaned
+    : cleanTvlQueryNoise(query, { preserveDefi: true });
+  if (exactCleaned !== cleaned) {
+    const exactHit = resolveForm(exactCleaned);
+    if (exactHit) return exactHit;
+  }
+
   // Try the cleaned query first.
   const direct = resolveForm(cleaned);
   if (direct) return direct;
+
+  // A trailing category-style parenthetical is metadata, not part of the
+  // DefiLlama name: "Binance staked ETH (Liquid Staking)" -> "Binance staked
+  // ETH". Retry only after the exact cleaned form misses.
+  const parenStripped = cleaned.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  if (parenStripped && parenStripped !== cleaned) {
+    const hit = resolveForm(parenStripped);
+    if (hit) return hit;
+  }
 
   // Then the query minus one trailing generic word — exact names containing
   // such a word always win because they were tried unstripped first.
@@ -936,11 +986,26 @@ async function fetchParentCatalogue() {
   }
 }
 
-async function protocolTvl(query, chain, asOf, rawAsked = null) {
+async function protocolTvl(query, chain, asOf, rawAsked = null, exactQuery = null, exactOnly = false) {
   const { data: protocols, cacheAgeSec: listAge } = await cachedJson(LLAMA_PROTOCOLS_URL, { timeoutMs: 25000 });
   const list = Array.isArray(protocols) ? protocols : [];
   const parents = await fetchParentCatalogue();
-  const resolved = resolveProtocolSlug(query, list, parents);
+  let resolved = null;
+  if (exactOnly) {
+    resolved = resolveProtocolSlug(exactQuery, list, parents, { preserveDefi: true, exactFullName: true });
+  } else {
+    if (exactQuery && exactQuery !== query) {
+      try {
+        resolved = resolveProtocolSlug(exactQuery, list, parents, { preserveDefi: true });
+        // Only an exact match is allowed to outrank the stripped form; a fuzzy
+        // reading of the full name must not override an exact stripped match.
+        if (resolved.fuzzy) resolved = null;
+      } catch (e) {
+        if (e?.http !== 404) throw e;
+      }
+    }
+    if (!resolved) resolved = resolveProtocolSlug(query, list, parents);
+  }
   const { isParentProtocol, parentId, fuzzy } = resolved;
   let targetSlug = resolved.targetSlug;
 
@@ -1130,6 +1195,9 @@ async function protocolTvl(query, chain, asOf, rawAsked = null) {
 
 export async function tvlLookup(protocolRaw, chainRaw = null) {
   const { query, tokenAddress, chain } = parseTvlQuery(protocolRaw, chainRaw);
+  // Keep the full name for protocol resolution: stripping a trailing "DeFi"
+  // must not erase a real protocol called "... DeFi" before it is tried.
+  const exactQuery = parseTvlQuery(protocolRaw, chainRaw, { preserveDefi: true }).query;
   const asOf = new Date().toISOString();
   const rawAsked = String(protocolRaw ?? "").trim() || query;
 
@@ -1139,6 +1207,17 @@ export async function tvlLookup(protocolRaw, chainRaw = null) {
   // Case A2 — "<dex> <A>/<B> [fee%] pool" grammar resolved on GeckoTerminal.
   const pool = parsePoolQuery(query);
   if (pool) return poolTvl(pool, chain, asOf, rawAsked);
+
+  // The full name is tried before the stripped one. This keeps a real protocol
+  // such as "Waterfall DeFi" from being shadowed by the zero-TVL chain
+  // "Waterfall" that the bare "DeFi" strip exposes.
+  if (!tokenAddress && !pool && exactQuery && exactQuery !== query) {
+    try {
+      return await protocolTvl(exactQuery, chain, asOf, rawAsked, exactQuery, true);
+    } catch (e) {
+      if (e?.http !== 404) throw e;
+    }
+  }
 
   // Case B — a bare chain name with no protocol and no chain filter.
   if (!chain && query) {
@@ -1153,7 +1232,7 @@ export async function tvlLookup(protocolRaw, chainRaw = null) {
     throw err;
   }
   try {
-    return await protocolTvl(query, chain, asOf, rawAsked);
+    return await protocolTvl(query, chain, asOf, rawAsked, exactQuery);
   } catch (e) {
     // Unknown protocols/chains are honest declines, never fabricated zeros —
     // upstream outages (502/unavailable) and bad input stay errors.
