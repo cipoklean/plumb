@@ -9,7 +9,7 @@
 ## Declared capabilities (5 intents)
 
 - `VALIDATOR_PERFORMANCE_VERIFY_GENERAL` — beacon-chain validator state directly from the Beacon API (0x02 consolidated validators, slashed/zero-balance detection)
-- `GAS_PRICE_GENERAL` — multi-RPC quorum gas oracle across 16 EVM chains, exact wei precision, EIP-1559 context
+- `GAS_PRICE_GENERAL` — multi-RPC quorum gas oracle across 38 EVM chains, exact wei precision, EIP-1559 context
 - `TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL` — exact BigInt `totalSupply()` keyed by chain & contract, bare-address chain resolution
 - `WALLET_BALANCE_CHECK_GENERAL` — native/ERC-20 balances with on-chain ENS resolution and pinned block evidence
 - `TVL_LOOKUP_GENERAL` — DefiLlama protocol/chain TVL and DEX pool liquidity
